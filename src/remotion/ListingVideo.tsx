@@ -3,6 +3,8 @@ import { AbsoluteFill, Img, Sequence, interpolate, staticFile, useCurrentFrame }
 import type { ComparisonCard } from '../lib/compare/cards';
 import type { FactRow } from '../lib/facts';
 import { planRender, type ExportMode, type RenderPlan } from '../lib/exportGuard';
+import { motionAt, type PhotoMotion } from '../lib/motion';
+import { isUserMedia, userMediaFile } from '../lib/media';
 import type { Photo, Project } from '../lib/schema';
 import type { TimedScene } from '../lib/storyboard';
 
@@ -12,39 +14,58 @@ export const FONT = '"Malgun Gothic", "맑은 고딕", "Noto Sans KR", "Apple SD
 export type ListingVideoProps = {
   project: Project;
   requestedMode: ExportMode;
+  /** 사용자가 올린 사진(user-media/…)을 읽어 올 주소의 기준. 렌더 때는 로컬 임시 서버, 브라우저 미리보기는 /api/media */
+  mediaBase?: string;
+};
+
+const MediaBaseContext = React.createContext<string | undefined>(undefined);
+const useMediaSrc = (src: string) => {
+  const base = React.useContext(MediaBaseContext);
+  return isUserMedia(src) ? `${base ?? '/api/media'}/${userMediaFile(src)}` : staticFile(src);
 };
 
 const C = { bg: '#0b1220', panel: '#16213a', text: '#ffffff', muted: '#a9b6d0', accent: '#ffd166', warn: '#ff8a8a' };
 // 쇼츠 하단·우측 UI 와 겹치지 않도록 내용은 이 안전 영역 안에 둔다
 const SAFE = { left: 64, right: 130, top: 150 };
 
-export const ListingVideo: React.FC<ListingVideoProps> = ({ project, requestedMode }) => {
+export const ListingVideo: React.FC<ListingVideoProps> = ({ project, requestedMode, mediaBase }) => {
   const plan = useMemo(() => planRender(project, requestedMode), [project, requestedMode]);
-  return <VideoFromPlan project={project} plan={plan} />;
-};
-
-const VideoFromPlan: React.FC<{ project: Project; plan: RenderPlan }> = ({ project, plan }) => (
-  <AbsoluteFill style={{ background: C.bg, fontFamily: FONT, color: C.text }}>
-    {plan.storyboard.scenes.map((s, i) => (
-      <Sequence key={i} from={s.from} durationInFrames={s.duration} layout="none">
-        <SceneView scene={s} project={project} />
-      </Sequence>
-    ))}
-    {plan.watermark ? <Watermark text={plan.watermark} /> : null}
-  </AbsoluteFill>
-);
-
-const useFade = (duration: number) => {
-  const f = useCurrentFrame();
-  return interpolate(f, [0, 8, duration - 6, duration], [0, 1, 1, 0.0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
-};
-
-const SceneView: React.FC<{ scene: TimedScene; project: Project }> = ({ scene, project }) => {
-  const opacity = useFade(scene.duration);
   return (
-    <AbsoluteFill style={{ opacity }}>
-      {scene.type === 'intro' && <IntroScene scene={scene} project={project} />}
-      {scene.type === 'photo' && <PhotoScene scene={scene} project={project} />}
+    <MediaBaseContext.Provider value={mediaBase}>
+      <VideoFromPlan project={project} plan={plan} />
+    </MediaBaseContext.Provider>
+  );
+};
+
+/** 장면 전환: 다음 장면이 앞 장면 위로 이 프레임 수 동안 서서히 나타난다 (앞 장면은 그만큼 더 길게 유지) */
+export const OVERLAP = 12;
+
+const VideoFromPlan: React.FC<{ project: Project; plan: RenderPlan }> = ({ project, plan }) => {
+  const scenes = plan.storyboard.scenes;
+  return (
+    <AbsoluteFill style={{ background: C.bg, fontFamily: FONT, color: C.text }}>
+      {scenes.map((s, i) => {
+        const last = i === scenes.length - 1;
+        const total = s.duration + (last ? 0 : OVERLAP);
+        return (
+          <Sequence key={i} from={s.from} durationInFrames={total} layout="none">
+            <SceneView scene={s} project={project} total={total} first={i === 0} last={last} />
+          </Sequence>
+        );
+      })}
+      {plan.watermark ? <Watermark text={plan.watermark} /> : null}
+    </AbsoluteFill>
+  );
+};
+
+const SceneView: React.FC<{ scene: TimedScene; project: Project; total: number; first: boolean; last: boolean }> = ({ scene, project, total, first, last }) => {
+  const f = useCurrentFrame();
+  const fadeIn = first ? 1 : interpolate(f, [0, OVERLAP], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+  const fadeOut = last ? interpolate(f, [total - 8, total], [1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' }) : 1;
+  return (
+    <AbsoluteFill style={{ opacity: fadeIn * fadeOut }}>
+      {scene.type === 'intro' && <IntroScene scene={scene} project={project} total={total} />}
+      {scene.type === 'photo' && <PhotoScene scene={scene} project={project} total={total} />}
       {scene.type === 'conditions' && <InfoScene title="거래 조건" rows={scene.rows} part={scene.part} parts={scene.parts} />}
       {scene.type === 'details' && <InfoScene title="매물 상세" rows={scene.rows} part={scene.part} parts={scene.parts} />}
       {scene.type === 'compare' && <CompareScene card={scene.card} />}
@@ -53,29 +74,47 @@ const SceneView: React.FC<{ scene: TimedScene; project: Project }> = ({ scene, p
   );
 };
 
-/** 사진을 자르거나 늘리지 않는다: 전경은 contain, 배경만 흐리게 채운다 */
-const PhotoFrame: React.FC<{ photo: Photo }> = ({ photo }) => (
-  <AbsoluteFill style={{ background: '#000' }}>
-    <Img src={staticFile(photo.src)} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', filter: 'blur(48px) brightness(0.45)', transform: 'scale(1.15)' }} />
-    <Img src={staticFile(photo.src)} style={{ position: 'absolute', left: 0, top: 0, width: '100%', height: '100%', objectFit: 'contain' }} />
-  </AbsoluteFill>
-);
+/**
+ * 사진을 화면 전체에 꽉 채운다(object-fit: cover, 가로 사진은 좌우가 잘림). 사진마다 랜덤(고정 시드) 모션이 적용된다:
+ * 확대·축소·좌우·상하·대각 이동. 배율이 항상 이동 허용량보다 커서 가장자리가 비지 않는다.
+ * 글자가 읽히도록 위·아래에 어두운 그라데이션을 깐다 (사진 자체는 보정하지 않는다).
+ */
+const PhotoFrame: React.FC<{ photo: Photo; motion: PhotoMotion; total: number }> = ({ photo, motion, total }) => {
+  const f = useCurrentFrame();
+  const m = motionAt(motion, f / Math.max(1, total - 1));
+  const src = useMediaSrc(photo.src);
+  return (
+    <AbsoluteFill style={{ background: '#000', overflow: 'hidden' }}>
+      <Img
+        src={src}
+        style={{
+          position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover',
+          objectPosition: `${m.posX}% ${m.posY}%`,
+          transform: `translate(${m.tx}%, ${m.ty}%) scale(${m.scale})`,
+          transformOrigin: '50% 50%', willChange: 'transform',
+        }}
+      />
+      <div style={{ position: 'absolute', left: 0, right: 0, top: 0, height: 520, background: 'linear-gradient(to bottom, rgba(0,0,0,0.55), rgba(0,0,0,0))' }} />
+      <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 980, background: 'linear-gradient(to bottom, rgba(0,0,0,0), rgba(0,0,0,0.78))' }} />
+    </AbsoluteFill>
+  );
+};
 
 const Chip: React.FC<{ children: React.ReactNode; size?: number; bg?: string; color?: string }> = ({ children, size = 52, bg = 'rgba(11,18,32,0.82)', color = C.text }) => (
   <div style={{ display: 'inline-block', padding: '14px 30px', borderRadius: 18, background: bg, color, fontSize: size, fontWeight: 700, lineHeight: 1.2 }}>{children}</div>
 );
 
 const Footer: React.FC<{ project: Project }> = ({ project }) => (
-  <div style={{ position: 'absolute', left: 0, right: 0, bottom: 330, padding: `18px ${SAFE.right}px 18px ${SAFE.left}px`, background: 'rgba(11,18,32,0.88)', fontSize: 34, fontWeight: 600, lineHeight: 1.35 }}>
+  <div style={{ position: 'absolute', left: 0, right: 0, bottom: 330, padding: `18px ${SAFE.right}px 18px ${SAFE.left}px`, fontSize: 38, fontWeight: 700, lineHeight: 1.35, textShadow: '0 2px 14px rgba(0,0,0,0.95), 0 0 4px rgba(0,0,0,0.9)' }}>
     {project.office.name}
     <br />
-    <span style={{ color: C.muted }}>등록번호 {project.office.registrationNumber} · 개업공인중개사 {project.office.brokerName}</span>
+    <span style={{ color: '#d6deef', fontSize: 34 }}>등록번호 {project.office.registrationNumber} · 개업공인중개사 {project.office.brokerName}</span>
   </div>
 );
 
-const IntroScene: React.FC<{ scene: Extract<TimedScene, { type: 'intro' }>; project: Project }> = ({ scene, project }) => (
+const IntroScene: React.FC<{ scene: Extract<TimedScene, { type: 'intro' }>; project: Project; total: number }> = ({ scene, project, total }) => (
   <AbsoluteFill>
-    <PhotoFrame photo={scene.photo} />
+    <PhotoFrame photo={scene.photo} motion={scene.motion} total={total} />
     <div style={{ position: 'absolute', left: SAFE.left, right: SAFE.right, top: 190 }}>
       <Chip size={44} bg={C.accent} color="#1a1a1a">{project.listing.propertyType === 'APARTMENT' ? '아파트' : '매물'}</Chip>
       <div style={{ marginTop: 24, fontSize: 92, fontWeight: 800, lineHeight: 1.15, textShadow: '0 4px 24px rgba(0,0,0,0.9)' }}>{scene.headline}</div>
@@ -85,9 +124,9 @@ const IntroScene: React.FC<{ scene: Extract<TimedScene, { type: 'intro' }>; proj
   </AbsoluteFill>
 );
 
-const PhotoScene: React.FC<{ scene: Extract<TimedScene, { type: 'photo' }>; project: Project }> = ({ scene, project }) => (
+const PhotoScene: React.FC<{ scene: Extract<TimedScene, { type: 'photo' }>; project: Project; total: number }> = ({ scene, project, total }) => (
   <AbsoluteFill>
-    <PhotoFrame photo={scene.photo} />
+    <PhotoFrame photo={scene.photo} motion={scene.motion} total={total} />
     <div style={{ position: 'absolute', left: SAFE.left, top: SAFE.top }}>
       <Chip size={60}>{scene.photo.spaceLabel}</Chip>
     </div>

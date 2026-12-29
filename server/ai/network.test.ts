@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CaptionError } from '../../src/lib/ai/types';
 import { OpenAiCompatibleProvider } from './openaiCompat';
 import { createAiNetwork, parsePacResult, ProxyConfigError } from './network';
-import { createDefaultRegistry } from './registry';
+import { buildRegistry } from './registry';
 
 const TARGET = 'http://gateway.test.invalid/api/v2/ping'; // 존재하지 않는 도메인: 프록시를 거쳐야만 응답이 온다
 const servers: (http.Server | net.Server)[] = [];
@@ -183,7 +183,7 @@ describe('공급자 통합', () => {
   });
 
   it('레지스트리가 네트워크 경로를 노출한다', () => {
-    expect(createDefaultRegistry({}).networkMode).toBe('direct');
-    expect(createDefaultRegistry({ AI_PAC_URL: 'http://x/proxy.pac' }).networkMode).toBe('pac');
+    expect(buildRegistry({ env: {} }).networkMode).toBe('direct');
+    expect(buildRegistry({ env: { AI_PAC_URL: 'http://x/proxy.pac' } }).networkMode).toBe('pac');
   });
 });

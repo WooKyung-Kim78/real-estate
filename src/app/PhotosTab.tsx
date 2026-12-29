@@ -2,10 +2,18 @@ import React, { useEffect, useRef, useState } from 'react';
 import { failedIds, runBatch, type BatchItem } from '../lib/ai/batch';
 import { aiSendEligibility, applyDraftResult, applyDraftToCaption, editDraft, imageVersionOf, selectBatchTargets, type ApplyCaptionError } from '../lib/ai/guard';
 import { CAPTION_MAX_CHARS, ERROR_MESSAGE } from '../lib/ai/types';
+import { photoUrl } from '../lib/media';
 import type { Photo, Project } from '../lib/schema';
 import { SPACE_LABELS } from '../lib/schema';
 import { api, ApiError, type PublicAiSettings } from './api';
-import { Check, Section } from './ui';
+import { Alert, AlertDescription } from './components/ui/alert';
+import { Badge } from './components/ui/badge';
+import { Button } from './components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './components/ui/dialog';
+import { Input } from './components/ui/input';
+import { Textarea } from './components/ui/textarea';
+import { href, paths } from './router';
+import { Check, Field, Section, Select } from './ui';
 import type { TabProps } from './ListingTab';
 
 type Run = { state: 'running' | 'error' | 'discarded'; message?: string };
@@ -122,8 +130,7 @@ export const PhotosTab: React.FC<TabProps & { projectId: string; setMsg: (m: str
     }
     if (!s.enabled) return setMsg(ERROR_MESSAGE.AI_DISABLED), false;
     if (!s.keyConfigured) {
-      const env = s.providers.find((p) => p.id === s.provider)?.keyEnvName ?? '선택한 공급자의 키 환경 변수';
-      return setMsg(`API 키가 설정되지 않았습니다. 백엔드 환경 변수 ${env} 를 설정한 뒤 서버를 다시 시작하세요. 수동 편집은 계속할 수 있습니다.`), false;
+      return setMsg('API 키가 설정되지 않았습니다. 설정 > AI 사진 설명에서 API 키를 저장하세요. 수동 편집은 계속할 수 있습니다.'), false;
     }
     if (!s.consentAcknowledged) {
       const cur = s.providers.find((p) => p.id === s.provider);
@@ -212,78 +219,84 @@ export const PhotosTab: React.FC<TabProps & { projectId: string; setMsg: (m: str
 
   return (
     <>
-      {consent ? (
-        <div className="modal-back">
-          <div className="modal">
-            <h3>사진을 외부 AI 공급자({consent.label})로 전송합니다</h3>
-            <ul>
-              <li>전송처: <code>{consent.destination}</code></li>
-              <li>전송 대상: 개인정보 검토가 끝나고 <strong>외부 전송을 허용한 사진</strong>만, 한 번에 1장씩.</li>
-              <li>전송 내용: 메타데이터(EXIF 위치정보 등)를 제거하고 크기를 줄인 <strong>사본</strong>과, 사용자가 고른 공간 라벨(예: 거실). 원본 파일은 변경하지 않습니다.</li>
-              <li>전송하지 않는 것: 상세 주소, 연락처, 매물 전체 데이터, 비교 매물 데이터. 웹 검색·도구는 사용하지 않습니다.</li>
-              <li><strong>데이터 취급:</strong> {consent.notice}</li>
-              <li>미리보기와 MP4 렌더 과정에서는 AI 를 호출하지 않습니다.</li>
-            </ul>
-            <p className="note">얼굴·우편물·차량번호·도어락 정보가 보이는 사진은 가린 사본을 사용하세요. 공급자를 바꾸면 다시 확인합니다.</p>
-            <div className="row">
-              <button onClick={() => consent.resolve(true)}>확인하고 계속</button>
-              <button className="danger" onClick={() => consent.resolve(false)}>취소</button>
-            </div>
-          </div>
-        </div>
-      ) : null}
+      <Dialog open={consent !== null} onOpenChange={(o) => !o && consent?.resolve(false)}>
+        <DialogContent className="sm:max-w-xl">
+          {consent ? (
+            <>
+              <DialogHeader>
+                <DialogTitle>사진을 외부 AI 공급자({consent.label})로 전송합니다</DialogTitle>
+                <DialogDescription>처음 한 번 확인이 필요합니다. 공급자를 바꾸면 다시 확인합니다.</DialogDescription>
+              </DialogHeader>
+              <ul className="list-disc space-y-1.5 pl-5 text-sm leading-relaxed">
+                <li>전송처: <code>{consent.destination}</code></li>
+                <li>전송 대상: 개인정보 검토가 끝나고 <strong>외부 전송을 허용한 사진</strong>만, 한 번에 1장씩.</li>
+                <li>전송 내용: 메타데이터(EXIF 위치정보 등)를 제거하고 크기를 줄인 <strong>사본</strong>과, 사용자가 고른 공간 라벨(예: 거실). 원본 파일은 변경하지 않습니다.</li>
+                <li>전송하지 않는 것: 상세 주소, 연락처, 매물 전체 데이터, 비교 매물 데이터. 웹 검색·도구는 사용하지 않습니다.</li>
+                <li><strong>데이터 취급:</strong> {consent.notice}</li>
+                <li>미리보기와 MP4 렌더 과정에서는 AI 를 호출하지 않습니다.</li>
+              </ul>
+              <p className="note">얼굴·우편물·차량번호·도어락 정보가 보이는 사진은 가린 사본을 사용하세요. 공급자를 바꾸면 다시 확인합니다.</p>
+              <DialogFooter>
+                <Button variant="outline" onClick={() => consent.resolve(false)}>취소</Button>
+                <Button onClick={() => consent.resolve(true)}>확인하고 계속</Button>
+              </DialogFooter>
+            </>
+          ) : null}
+        </DialogContent>
+      </Dialog>
 
-      <Section title={`사진 (${photos.length}/10)`} note="해당 매물(호실)의 실제 사진만 사용하세요. 다른 호실 사진, 구조·전망을 바꾸는 생성형 보정 사진은 사용할 수 없습니다. 얼굴·우편물·차량번호·도어락 노출을 직접 확인하세요. 사진은 이 PC 의 public/local-media 에만 저장됩니다.">
-        <input ref={input} type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" multiple onChange={(e) => upload(e.target.files)} disabled={photos.length >= 10} />
+      <Section title={`사진 (${photos.length}/10)`} note="해당 매물(호실)의 실제 사진만 사용하세요. 다른 호실 사진, 구조·전망을 바꾸는 생성형 보정 사진은 사용할 수 없습니다. 얼굴·우편물·차량번호·도어락 노출을 직접 확인하세요. 사진은 서버에 로그인한 내 계정의 매물로만 저장되며, 다른 사용자는 볼 수 없습니다.">
+        <Input ref={input} type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" multiple aria-label="사진 파일 선택" onChange={(e) => upload(e.target.files)} disabled={photos.length >= 10} />
+        {ai && ai.enabled && !ai.keyConfigured ? (
+          <Alert variant="warning" className="my-3">
+            <AlertDescription>
+              <p>선택한 AI 공급자의 API 키가 저장되어 있지 않습니다. 설정 &gt; AI 사진 설명에서 API 키를 저장하세요. 수동 편집은 계속할 수 있습니다.</p>
+              <Button size="sm" variant="outline" asChild><a href={href(paths.settings)}>설정에서 API 키 저장</a></Button>
+            </AlertDescription>
+          </Alert>
+        ) : null}
         <div className="row">
-          <button disabled={!aiReady || batchBusy} onClick={() => batchGenerate(false)} title={aiReady ? '' : '설정 탭에서 AI 사진 설명을 켜세요'}>
+          <Button variant="outline" disabled={!aiReady || batchBusy} onClick={() => batchGenerate(false)} title={aiReady ? '' : '설정에서 AI 사진 설명을 켜세요'}>
             설명 없는 사진 일괄 생성 (최대 10장 · 동시 2건)
-          </button>
-          {failedIds(batch).length > 0 && !batchBusy ? <button onClick={() => batchGenerate(true)}>실패한 사진만 다시 시도 ({failedIds(batch).length})</button> : null}
-          {!aiReady ? <span className="note">AI 사진 설명이 꺼져 있습니다 (설정 탭). 수동 편집은 그대로 사용할 수 있습니다.</span> : null}
+          </Button>
+          {failedIds(batch).length > 0 && !batchBusy ? <Button variant="outline" onClick={() => batchGenerate(true)}>실패한 사진만 다시 시도 ({failedIds(batch).length})</Button> : null}
+          {!aiReady ? <span className="note">AI 사진 설명이 꺼져 있습니다 (<a className="text-primary underline underline-offset-4" href={href(paths.settings)}>설정</a>). 수동 편집은 그대로 사용할 수 있습니다.</span> : null}
           {batch.length ? (
             <span className="note">
               진행: {batch.filter((b) => b.status === 'done').length}/{batch.length} 완료 · 실패 {failedIds(batch).length}
             </span>
           ) : null}
         </div>
-        <div className="photos">
+        <div className="mt-3 flex flex-col gap-4">
           {photos.map((p, i) => {
             const elig = aiSendEligibility(p);
             const run = runs[p.photoId];
             const d = p.ai.draft;
             const stale = d && d.imageVersion !== imageVersionOf(p);
             return (
-              <div key={p.photoId} className="photo">
-                <img src={`/${p.src}`} alt={p.spaceLabel} />
-                <div className="photo-body">
+              <div key={p.photoId} className="flex flex-col gap-4 rounded-lg border p-4 sm:flex-row">
+                <img src={photoUrl(p.src)} alt={p.spaceLabel} className="h-40 w-full shrink-0 rounded-md bg-neutral-900 object-contain sm:w-44" />
+                <div className="min-w-0 flex-1">
                   <div className="row">
                     <strong>
                       {i + 1}. {p.photoId}
                     </strong>
-                    <button onClick={() => move(i, -1)} disabled={i === 0}>▲</button>
-                    <button onClick={() => move(i, 1)} disabled={i === photos.length - 1}>▼</button>
-                    <button className="danger" onClick={() => set(photos.filter((x) => x.photoId !== p.photoId))}>삭제</button>
-                    <label className="check">
-                      사진 교체 <input type="file" accept=".jpg,.jpeg,.png" onChange={(e) => replaceImage(p, e.target.files?.[0])} />
+                    {i === 0 ? <Badge variant="info">대표 사진</Badge> : null}
+                    <Button size="sm" variant="outline" onClick={() => move(i, -1)} disabled={i === 0} aria-label={`${i + 1}번 사진 위로`}>▲</Button>
+                    <Button size="sm" variant="outline" onClick={() => move(i, 1)} disabled={i === photos.length - 1} aria-label={`${i + 1}번 사진 아래로`}>▼</Button>
+                    <Button size="sm" variant="destructive" onClick={() => set(photos.filter((x) => x.photoId !== p.photoId))}>삭제</Button>
+                    <label className="flex items-center gap-2 text-sm">
+                      사진 교체 <Input className="h-8 w-56 text-xs" type="file" accept=".jpg,.jpeg,.png" onChange={(e) => replaceImage(p, e.target.files?.[0])} />
                     </label>
-                    {i === 0 ? <span className="badge">대표 사진</span> : null}
                   </div>
                   <div className="grid">
-                    <label className="field">
-                      <span className="lbl">공간 라벨</span>
-                      <select value={p.spaceLabel} onChange={(e) => patch(p.photoId, (x) => ({ ...x, spaceLabel: e.target.value as Photo['spaceLabel'] }))}>
-                        {SPACE_LABELS.map((s) => <option key={s}>{s}</option>)}
-                      </select>
-                    </label>
-                    <label className="field wide">
-                      <span className="lbl">자막 (영상에 표시{p.ai.captionSource === 'ai' && p.caption ? ' · AI 작성' : ''})</span>
-                      <input value={p.caption} onChange={(e) => patch(p.photoId, (x) => ({ ...x, caption: e.target.value, ai: { ...x.ai, captionSource: 'manual' } }))} />
-                    </label>
-                    <label className="field wide">
-                      <span className="lbl">설명 (편집 화면 전용, 직접 작성)</span>
-                      <input value={p.description} onChange={(e) => patch(p.photoId, (x) => ({ ...x, description: e.target.value }))} />
-                    </label>
+                    <Select label="공간 라벨" value={p.spaceLabel} options={SPACE_LABELS.map((s) => [s, s] as [Photo['spaceLabel'], string])} onChange={(v) => v && patch(p.photoId, (x) => ({ ...x, spaceLabel: v }))} />
+                    <Field wide label={`자막 (영상에 표시${p.ai.captionSource === 'ai' && p.caption ? ' · AI 작성' : ''})`}>
+                      <Input value={p.caption} onChange={(e) => patch(p.photoId, (x) => ({ ...x, caption: e.target.value, ai: { ...x.ai, captionSource: 'manual' } }))} />
+                    </Field>
+                    <Field wide label="설명 (편집 화면 전용, 직접 작성)">
+                      <Input value={p.description} onChange={(e) => patch(p.photoId, (x) => ({ ...x, description: e.target.value }))} />
+                    </Field>
                   </div>
                   <div className="row">
                     <Check label="영상에 사용" checked={p.useInVideo} onChange={(v) => patch(p.photoId, (x) => ({ ...x, useInVideo: v }))} />
@@ -291,25 +304,21 @@ export const PhotosTab: React.FC<TabProps & { projectId: string; setMsg: (m: str
                     <Check label="생성형 보정(구조·전망 변경) 있음" checked={p.generativeEdited} onChange={(v) => patch(p.photoId, (x) => ({ ...x, generativeEdited: v }))} />
                   </div>
                   <div className="grid">
-                    <label className="field">
-                      <span className="lbl">사용 권한</span>
-                      <select value={p.rights.status} onChange={(e) => patch(p.photoId, (x) => ({ ...x, rights: { ...x.rights, status: e.target.value as Photo['rights']['status'] } }))}>
-                        <option value="UNCONFIRMED">미확인</option>
-                        <option value="CONFIRMED">확인됨</option>
-                      </select>
-                    </label>
-                    <label className="field wide">
-                      <span className="lbl">권한 근거</span>
-                      <input value={p.rights.basis} onChange={(e) => patch(p.photoId, (x) => ({ ...x, rights: { ...x.rights, basis: e.target.value } }))} />
-                    </label>
-                    <label className="field">
-                      <span className="lbl">개인정보 검토</span>
-                      <select value={p.privacy.status} onChange={(e) => patch(p.photoId, (x) => ({ ...x, privacy: { ...x.privacy, status: e.target.value as Photo['privacy']['status'] } }))}>
-                        <option value="PENDING">검토 전</option>
-                        <option value="CLEARED">노출 없음</option>
-                        <option value="ISSUES_FOUND">노출 있음</option>
-                      </select>
-                    </label>
+                    <Select
+                      label="사용 권한"
+                      value={p.rights.status}
+                      options={[['UNCONFIRMED', '미확인'], ['CONFIRMED', '확인됨']]}
+                      onChange={(v) => v && patch(p.photoId, (x) => ({ ...x, rights: { ...x.rights, status: v } }))}
+                    />
+                    <Field wide label="권한 근거">
+                      <Input value={p.rights.basis} onChange={(e) => patch(p.photoId, (x) => ({ ...x, rights: { ...x.rights, basis: e.target.value } }))} />
+                    </Field>
+                    <Select
+                      label="개인정보 검토"
+                      value={p.privacy.status}
+                      options={[['PENDING', '검토 전'], ['CLEARED', '노출 없음'], ['ISSUES_FOUND', '노출 있음']]}
+                      onChange={(v) => v && patch(p.photoId, (x) => ({ ...x, privacy: { ...x.privacy, status: v } }))}
+                    />
                   </div>
                   <div className="row">
                     {(
@@ -319,51 +328,49 @@ export const PhotosTab: React.FC<TabProps & { projectId: string; setMsg: (m: str
                     ))}
                   </div>
 
-                  <div className="ai-box">
-                    <strong>AI 사진 설명 (초안)</strong>
+                  <div className="my-3 rounded-lg border border-dashed border-primary/40 bg-primary/5 p-3">
+                    <strong className="text-sm">AI 사진 설명 (초안)</strong>
                     <div className="row">
                       <Check label="이 사진을 AI 공급자에 전송 허용 (메타데이터 제거한 사본)" checked={p.ai.sendAllowed} onChange={(v) => patch(p.photoId, (x) => ({ ...x, ai: { ...x.ai, sendAllowed: v } }))} />
-                      <label className="check">
-                        가린 사본(선택) <input type="file" accept=".jpg,.jpeg,.png" onChange={(e) => uploadMasked(p, e.target.files?.[0])} />
+                      <label className="flex items-center gap-2 text-sm">
+                        가린 사본(선택) <Input className="h-8 w-56 text-xs" type="file" accept=".jpg,.jpeg,.png" onChange={(e) => uploadMasked(p, e.target.files?.[0])} />
                       </label>
                       {p.ai.maskedSrc ? (
                         <>
                           <Check label="가린 사본을 검토함" checked={p.ai.maskedReviewed} onChange={(v) => patch(p.photoId, (x) => ({ ...x, ai: { ...x.ai, maskedReviewed: v } }))} />
-                          <button onClick={() => patch(p.photoId, (x) => ({ ...x, ai: { ...x.ai, maskedSrc: undefined, maskedSha256: undefined, maskedReviewed: false, draft: undefined } }))}>사본 제거</button>
+                          <Button size="sm" variant="outline" onClick={() => patch(p.photoId, (x) => ({ ...x, ai: { ...x.ai, maskedSrc: undefined, maskedSha256: undefined, maskedReviewed: false, draft: undefined } }))}>사본 제거</Button>
                         </>
                       ) : null}
                     </div>
                     {!elig.ok ? <p className="note">전송 불가: {elig.reason}</p> : <p className="note">전송 가능 ({elig.source === 'masked' ? '가린 사본' : '원본에서 만든 처리 사본'})</p>}
                     <div className="row">
-                      <button disabled={!aiReady || !elig.ok || run?.state === 'running'} onClick={() => generate(p)} title={aiReady ? '' : '설정 탭에서 AI 사진 설명을 켜세요'}>
+                      <Button size="sm" disabled={!aiReady || !elig.ok || run?.state === 'running'} onClick={() => generate(p)} title={aiReady ? '' : '설정에서 AI 사진 설명을 켜세요'}>
                         {run?.state === 'running' ? '생성 중…' : d ? '다시 생성' : 'AI 설명 생성'}
-                      </button>
-                      {d ? <button onClick={() => setEditing((x) => ({ ...x, [p.photoId]: !x[p.photoId] }))}>{editing[p.photoId] ? '편집 닫기' : '편집'}</button> : null}
+                      </Button>
+                      {d ? <Button size="sm" variant="outline" onClick={() => setEditing((x) => ({ ...x, [p.photoId]: !x[p.photoId] }))}>{editing[p.photoId] ? '편집 닫기' : '편집'}</Button> : null}
                       {d ? (
-                        <button disabled={!!stale} onClick={() => applyCaption(p)}>자막에 적용</button>
+                        <Button size="sm" variant="outline" disabled={!!stale} onClick={() => applyCaption(p)}>자막에 적용</Button>
                       ) : null}
-                      {d ? <button className="danger" onClick={() => patch(p.photoId, (x) => ({ ...x, ai: { ...x.ai, draft: undefined } }))}>초안 삭제</button> : null}
+                      {d ? <Button size="sm" variant="destructive" onClick={() => patch(p.photoId, (x) => ({ ...x, ai: { ...x.ai, draft: undefined } }))}>초안 삭제</Button> : null}
                     </div>
                     {run?.message ? <p className="warn-text">{run.message}</p> : null}
                     {d ? (
-                      <div className="draft">
-                        <span className="badge">초안 · {d.provider} {d.model}{d.edited ? ' · 편집됨' : ''}</span>
+                      <div className="mt-2 flex flex-col gap-3 rounded-md border bg-background p-3">
+                        <Badge variant="secondary" className="self-start">초안 · {d.provider} {d.model}{d.edited ? ' · 편집됨' : ''}</Badge>
                         {stale ? <p className="warn-text">초안을 만든 뒤 사진이 바뀌어 적용할 수 없습니다. 다시 생성하세요.</p> : null}
-                        <label className="field wide">
-                          <span className="lbl">자막 초안 ({Array.from(d.caption).length}/{CAPTION_MAX_CHARS}자)</span>
-                          <input readOnly={!editing[p.photoId]} maxLength={CAPTION_MAX_CHARS} value={d.caption} onChange={(e) => mutate((pr) => editDraft(pr, p.photoId, { caption: e.target.value }).project)} />
-                        </label>
-                        <label className="field wide">
-                          <span className="lbl">설명 초안</span>
-                          <textarea rows={2} readOnly={!editing[p.photoId]} value={d.description} onChange={(e) => mutate((pr) => editDraft(pr, p.photoId, { description: e.target.value }).project)} />
-                        </label>
+                        <Field wide label={`자막 초안 (${Array.from(d.caption).length}/${CAPTION_MAX_CHARS}자)`}>
+                          <Input readOnly={!editing[p.photoId]} maxLength={CAPTION_MAX_CHARS} value={d.caption} onChange={(e) => mutate((pr) => editDraft(pr, p.photoId, { caption: e.target.value }).project)} />
+                        </Field>
+                        <Field wide label="설명 초안">
+                          <Textarea rows={2} readOnly={!editing[p.photoId]} value={d.description} onChange={(e) => mutate((pr) => editDraft(pr, p.photoId, { description: e.target.value }).project)} />
+                        </Field>
                         {d.needsReview ? (
-                          <div className="issues warn">
-                            확인 필요: {d.reviewReason ?? '모델이 확신하지 못했습니다'}
-                            <div>
+                          <Alert variant="warning">
+                            <AlertDescription>
+                              <p>확인 필요: {d.reviewReason ?? '모델이 확신하지 못했습니다'}</p>
                               <Check label="사진과 대조해 검토했음 (적용하려면 체크)" checked={!!reviewed[p.photoId]} onChange={(v) => setReviewed((x) => ({ ...x, [p.photoId]: v }))} />
-                            </div>
-                          </div>
+                            </AlertDescription>
+                          </Alert>
                         ) : null}
                         <p className="note">AI 초안은 ‘자막에 적용’을 누르기 전까지 영상에 반영되지 않으며, 직접 쓴 자막·설명을 자동으로 덮어쓰지 않습니다.</p>
                       </div>

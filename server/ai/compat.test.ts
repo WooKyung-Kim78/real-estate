@@ -3,8 +3,8 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { CaptionError } from '../../src/lib/ai/types';
 import { sampleProject } from '../../src/lib/samples';
-import { createDefaultRegistry } from './registry';
-import { OpenAiCompatibleProvider, buildCompatRequest, readCompatConfig, type CompatConfig } from './openaiCompat';
+import { ProviderRegistry, buildRegistry } from './registry';
+import { OpenAiCompatibleProvider, buildCompatRequest, validateCompatInput, type CompatConfig } from './openaiCompat';
 import { AiService, sha256Hex } from './service';
 import { MemorySettingsStore, defaultSettings } from './settings';
 
@@ -26,30 +26,33 @@ async function run(provider: OpenAiCompatibleProvider) {
   }
 }
 
-describe('OpenAI 호환 공급자: 설정', () => {
-  it('환경 변수가 없으면 등록되지 않아 선택지에 나타나지 않는다', () => {
-    expect(createDefaultRegistry({}).selectable().map((p) => p.id)).toEqual(['openai']);
-    expect(createDefaultRegistry({ OPENAI_COMPAT_API_KEY: KEY }).selectable().map((p) => p.id)).toEqual(['openai']);
+describe('OpenAI 호환 공급자: 관리자 전용 설정', () => {
+  it('설정이 없거나 일반 사용자이면 선택지에 나타나지 않고, 관리자 설정이 있으면 관리자 전용으로 나타난다', () => {
+    expect(buildRegistry({ env: {} }).selectable().map((p) => p.id)).toEqual(['openai', 'gemini', 'anthropic']);
+    const admin = buildRegistry({ env: {}, compat: cfg() });
+    expect(admin.selectable().map((p) => p.id)).toEqual(['openai', 'gemini', 'anthropic', 'openai-compatible']);
+    expect(admin.isAdminOnly('openai-compatible')).toBe(true);
+    expect(admin.isAdminOnly('openai')).toBe(false);
+    expect(admin.get('openai-compatible')).toMatchObject({ label: '사내 게이트웨이', defaultModel: 'gpt-5.1', keyEnvName: 'OPENAI_COMPAT_API_KEY' });
+    expect(admin.get('openai-compatible')!.destination()).toBe('gateway.example.com');
   });
 
-  it('https 주소가 설정되면 선택지에 나타나고, 안전하지 않은 주소는 무시한다', () => {
-    const ok = createDefaultRegistry({ OPENAI_COMPAT_BASE_URL: BASE + '/', OPENAI_COMPAT_LABEL: '사내 게이트웨이' });
-    expect(ok.selectable().map((p) => p.id)).toEqual(['openai', 'openai-compatible']);
-    expect(ok.get('openai-compatible')).toMatchObject({ label: '사내 게이트웨이', defaultModel: 'gpt-5.1', keyEnvName: 'OPENAI_COMPAT_API_KEY' });
-    expect(ok.get('openai-compatible')!.destination()).toBe('gateway.example.com');
-    for (const bad of ['http://gateway.example.com/v2', 'ftp://x/y', 'https://user:pw@gateway.example.com/v2', 'not a url', 'http://127.0.0.1.evil.com/v1'])
-      expect(readCompatConfig({ OPENAI_COMPAT_BASE_URL: bad }), bad).toBeUndefined();
-    expect(readCompatConfig({ OPENAI_COMPAT_BASE_URL: 'http://127.0.0.1:8799/v1' })?.baseUrl).toBe('http://127.0.0.1:8799/v1');
-    expect(readCompatConfig({ OPENAI_COMPAT_BASE_URL: BASE, OPENAI_COMPAT_JSON_MODE: 'prompt' })?.jsonMode).toBe('prompt');
-    expect(readCompatConfig({ OPENAI_COMPAT_BASE_URL: BASE })?.jsonMode).toBe('json_schema');
+  it('관리자 입력 검증: https 만, 인증정보·쿼리·해시 거부, 개발에서만 루프백 http', () => {
+    const ok = validateCompatInput({ baseUrl: BASE + '/', label: '사내', jsonMode: 'prompt' });
+    expect(ok).toMatchObject({ ok: true, config: { baseUrl: BASE, label: '사내', jsonMode: 'prompt', defaultModel: 'gpt-5.1' } });
+    expect(validateCompatInput({ baseUrl: BASE })).toMatchObject({ ok: true, config: { jsonMode: 'json_schema', label: 'OpenAI 호환 API' } });
+    for (const bad of ['http://gateway.example.com/v2', 'ftp://x/y', 'https://user:pw@gateway.example.com/v2', 'https://gateway.example.com/v2?x=1', 'https://gateway.example.com/v2#a', 'not a url', '', 'http://127.0.0.1:8799/v1', 'https://localhost/v1'])
+      expect(validateCompatInput({ baseUrl: bad }).ok, bad).toBe(false);
+    expect(validateCompatInput({ baseUrl: 'http://127.0.0.1:8799/v1' }, { allowLoopbackHttp: true })).toMatchObject({ ok: true });
+    expect(validateCompatInput({ baseUrl: 'http://127.0.0.1.evil.com/v1' }, { allowLoopbackHttp: true }).ok).toBe(false);
   });
 
-  it('공개 설정에는 키 환경 변수 이름·전송처·데이터 취급 안내만 있고 키 값은 없다', () => {
-    const registry = createDefaultRegistry({ OPENAI_COMPAT_BASE_URL: BASE });
+  it('공개 설정에는 전송처·데이터 취급 안내·관리자 전용 여부만 있고 키 값은 없다', () => {
+    const registry = buildRegistry({ env: {}, compat: cfg() });
     const svc = new AiService({ registry, store: new MemorySettingsStore(defaultSettings(registry)), env: { ...env, OPENAI_API_KEY: 'sk-other-secret' }, readProject: () => null, readPhotoFile: async () => null, log: () => undefined });
     const pub = svc.publicSettings();
     const compat = pub.providers.find((p) => p.id === 'openai-compatible')!;
-    expect(compat).toMatchObject({ keyEnvName: 'OPENAI_COMPAT_API_KEY', destination: 'gateway.example.com' });
+    expect(compat).toMatchObject({ destination: 'gateway.example.com', adminOnly: true, keyConfigured: true });
     expect(compat.dataNotice).toContain('gateway.example.com');
     expect(JSON.stringify(pub)).not.toContain(KEY);
     expect(JSON.stringify(pub)).not.toContain('sk-other-secret');
@@ -130,15 +133,15 @@ describe('OpenAI 호환 공급자: 요청·응답', () => {
 });
 
 describe('OpenAI 호환 공급자: 서비스 통합', () => {
-  it('선택 후 연결 테스트·사진 생성이 호환 엔드포인트로 가며, 키 미설정 안내는 해당 환경 변수 이름을 말한다', async () => {
+  it('선택 후 연결 테스트·사진 생성이 호환 엔드포인트로 가며, 키 미설정이면 설정 화면 안내를 준다', async () => {
     const bytes = new Uint8Array(fs.readFileSync(path.join(process.cwd(), 'public', 'sample-media', 'room-1.png')));
     const project = { ...sampleProject({ approved: false }) };
     project.photos = project.photos.map((p) => (p.photoId === 'p1' ? { ...p, sha256: sha256Hex(bytes), ai: { ...p.ai, sendAllowed: true } } : p));
     const urls: string[] = [];
-    const registry = createDefaultRegistry({}).register(new OpenAiCompatibleProvider(cfg(), async (url) => (urls.push(url), chat(JSON.stringify(GOOD)))));
+    const registry = new ProviderRegistry().register(new OpenAiCompatibleProvider(cfg(), async (url) => (urls.push(url), chat(JSON.stringify(GOOD)))), { adminOnly: true });
     const store = new MemorySettingsStore({ ...defaultSettings(registry), enabled: true, provider: 'openai-compatible', model: 'gpt-5.1', consent: { provider: 'openai-compatible', acknowledgedAt: 'x' } });
     const mk = (e: Record<string, string>) => new AiService({ registry, store, env: e, readProject: () => project, readPhotoFile: async () => bytes, log: () => undefined });
-    await expect(mk({}).generateCaption('p', 'p1')).rejects.toThrow(/OPENAI_COMPAT_API_KEY/);
+    await expect(mk({}).generateCaption('p', 'p1')).rejects.toThrow(/설정 > AI 사진 설명/);
     const svc = mk(env);
     expect((await svc.testConnection()).status).toBe('ok');
     const r = await svc.generateCaption('p', 'p1');

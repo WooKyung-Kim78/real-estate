@@ -2,10 +2,11 @@
 
 개업공인중개사가 의뢰받은 **아파트 매매·전세·월세** 매물의 실내 사진(최대 10장)과 확인된 매물 정보로 YouTube Shorts용 세로 영상(1080×1920, 30fps, H.264 MP4, 무음, 약 45~55초)을 만들고, 같은 단지의 **현재 호가**와 **최근 신고 실거래**를 비교해 카드로 넣는 Windows 로컬 앱이다.
 
-- 스택: React + TypeScript + Remotion + Zod + Vitest (+ Vite, 로컬 Node API)
+- 스택: React + TypeScript + Remotion + Zod + Vitest (+ Vite, Node API, SQLite). UI는 shadcn/ui 방식(Tailwind CSS v4 + Radix UI)이다.
+- **다중 사용자:** 아이디·비밀번호 로그인, 관리자(admin) 화면, 사용자별 매물 목록과 작업 상태(저장·진행중·완료·삭제), 사용자별 AI 공급자·API 키(9장).
 - 오피스텔·상가·토지·직거래는 이번 버전에서 **미지원**(검증에서 차단).
-- 지도, AI 음성, 로그인, 클라우드 DB, YouTube 자동 게시·삭제는 **제외**.
-- 실제 매물 자료와 사진은 기본적으로 외부 API로 보내지 않고 Git에 커밋하지 않는다 (`data/`, `public/local-media/`, `out/` 는 `.gitignore`). 선택 기능인 ‘AI 사진 설명’(8장)을 켜고 사진별로 전송을 허용한 경우에만, 처리한 사본이 선택한 공급자에 전송된다.
+- 지도, AI 음성, YouTube 자동 게시·삭제는 **제외**.
+- 실제 매물 자료와 사진은 기본적으로 외부 API로 보내지 않고 Git에 커밋하지 않는다 (`data/`, `out/`, `.env` 는 `.gitignore`). 선택 기능인 ‘AI 사진 설명’(8장)을 켜고 사진별로 전송을 허용한 경우에만, 처리한 사본이 선택한 공급자에 전송된다.
 - 이 앱은 광고의 적법성이나 가격의 적정성을 **보증하지 않는다.** 규칙 근거는 [docs/kr-listing-ad-rules.md](docs/kr-listing-ad-rules.md).
 
 ## 1. 설치 (Windows PowerShell)
@@ -67,13 +68,20 @@ npm run import:molit -- --csv samples/asking.csv --kind asking --project data\my
 
 ## 4. 앱 실행
 
+처음 한 번 첫 관리자 계정을 환경 변수로 지정한다(사용자가 한 명도 없을 때 서버 시작 시 생성됨). 기본 비밀번호는 없다.
+
 ```powershell
+cd C:\Temp\real-estate
+Copy-Item .env.example .env        # .env 의 ADMIN_INITIAL_PASSWORD= 뒤에 영문+숫자 10자 이상을 적는다
 npm run dev
 ```
 
+또는 PowerShell 환경 변수로 지정한다: `$env:ADMIN_INITIAL_PASSWORD = "초기비밀번호123"; npm run dev`
+
 - UI: <http://127.0.0.1:5273> (Vite), API: `http://127.0.0.1:8787` (로컬 전용, 다른 출처 요청 거부)
-- 탭: ① 매물·사무소 ② 사진(업로드·순서·권한·개인정보 검토) ③ 주변 매물 비교 ④ 검증·승인·내보내기 ⑤ 미리보기(영상 Player + YouTube 제목·설명란 초안)
-- ‘샘플 불러오기’로 가상 샘플을 열어 볼 수 있다. 프로젝트는 `data/projects/<id>.json` 에, 업로드한 사진은 `public/local-media/` 에 저장된다.
+- 로그인(`admin` + 위 비밀번호) → 첫 로그인 때 **비밀번호 변경이 강제**된다. 이후 ‘사용자’ 메뉴에서 일반 사용자를 추가한다(9장).
+- 화면: ‘내 매물’(목록·상태), 편집(① 매물·사무소 ② 사진(업로드·순서·권한·개인정보 검토) ③ 주변 매물 비교 ④ 검증·승인·내보내기 ⑤ 미리보기(영상 Player + YouTube 제목·설명란 초안)), ‘설정’(AI·계정), ‘사용자’(관리자 전용).
+- ‘가상 샘플로 시작’으로 가상 샘플을 내 매물로 복사해 열어 볼 수 있다. 데이터는 `data/app.db`(SQLite)와 `data/users/<사용자>/`(사진·결과 영상)에 저장된다. 이전 버전의 `data/projects/*.json`, `public/local-media/` 는 **자동 이전되지 않는다**(필요하면 편집 화면 ‘더보기 → JSON 입력/보기’로 JSON 을 붙여 넣고 사진을 다시 올린다).
 - ‘네이버 부동산 원문 열기’는 사용자가 입력한 **허용 도메인(HTTPS)** 링크를 새 탭으로 여는 기능뿐이다. 서버는 해당 URL을 조회·파싱하지 않는다.
 
 ### Studio 미리보기 (Remotion)
@@ -108,6 +116,8 @@ npm run render -- --project data\my-project.json --mode publish --out out\my-lis
 
 확인용 장면 이미지: `npm run stills -- --project <project.json> [--outdir out/stills]`.
 
+**사진 장면 연출:** 사진은 화면 전체를 꽉 채우고(`object-fit: cover`, 가로 사진은 좌우가 잘림) 사진마다 확대·축소·좌우·상하·대각 이동 중 하나가 랜덤으로 적용된다([src/lib/motion.ts](src/lib/motion.ts)). 난수는 사진 ID 기반의 고정 시드라 같은 사진 구성이면 미리보기와 MP4 가 항상 같고, 인접한 사진은 같은 모션을 반복하지 않는다. 배율이 이동량보다 항상 커서 가장자리가 비지 않으며, 장면 사이는 12프레임 크로스페이드로 이어진다. 글자·필수표시가 읽히도록 위·아래에 어두운 그라데이션을 깔지만 사진 자체는 보정하지 않는다. 자르는 정도가 크므로 중요한 부분(예: 가로 사진의 양끝)이 잘릴 수 있다는 점을 사진 선택 때 고려한다.
+
 ## 7. 검증·승인 규칙 요약
 
 - `validateListingForExport(project)` → `{ blockingErrors, warnings }` ([src/lib/validate.ts](src/lib/validate.ts)). 앱 서버·CLI·Remotion 컴포지션 모두 [src/lib/exportGuard.ts](src/lib/exportGuard.ts) 의 `planRender` 를 거친다.
@@ -117,40 +127,24 @@ npm run render -- --project data\my-project.json --mode publish --out out\my-lis
 
 ## 8. AI 사진 설명 (선택 기능, 기본 꺼짐)
 
-사진별 **영상 자막 초안**(30자 이내 한 문장)과 편집 화면용 설명을 AI가 작성한다. AI는 사진 자막 초안만 만들며 매물 정보·비교 카드·법정 표시사항은 수정하지 못한다. 이번 단계의 기본 공급자는 **OpenAI**이고, 선택적으로 **OpenAI 호환 게이트웨이**(8-4)를 환경 변수로 추가할 수 있다(공급자 인터페이스 `VisionCaptionProvider` 와 등록 구조는 [server/ai/registry.ts](server/ai/registry.ts)). 구현되지 않은 공급자(예: Gemini)와 설정되지 않은 게이트웨이는 설정 화면에 나타나지 않는다.
+사진별 **영상 자막 초안**(30자 이내 한 문장)과 편집 화면용 설명을 AI가 작성한다. AI는 사진 자막 초안만 만들며 매물 정보·비교 카드·법정 표시사항은 수정하지 못한다. 공급자는 **OpenAI · Google Gemini · Anthropic Claude** 중 사용자가 고르고, **관리자만** 추가로 **OpenAI 호환 API**(8-4)를 설정할 수 있다(공급자 인터페이스 `VisionCaptionProvider` 와 등록 구조는 [server/ai/registry.ts](server/ai/registry.ts)).
 
-### 8-1. API 키 설정
+> 공급자별 기본 모델 ID(`gpt-5.4-mini`, Gemini·Claude 의 기본값)와 요청 형식은 실제 키로 호출해 확인하지 못했다. 연결 테스트가 실패하면 설정 화면에서 모델 ID 를 계정에서 쓸 수 있는 값으로 바꾼다. **무료 Gemini 키는 입력 데이터가 Google 제품 개선에 쓰일 수 있으므로 실제 매물 사진에 쓰지 말고 가상 샘플로만 시험한다.**
 
-키는 **로컬 백엔드 환경 변수**(`OPENAI_API_KEY`, 호환 게이트웨이는 `OPENAI_COMPAT_API_KEY`)에서만 읽는다. 브라우저 번들·localStorage·프로젝트 JSON·Git·로그에 저장되지 않으며, 키를 읽거나 돌려주는 API도 없다(설정 화면에는 ‘설정됨/미설정’만 표시). 설정하는 방법은 두 가지다.
+### 8-1. API 키 설정 (사용자별, 화면에서 입력)
 
-**방법 A. 로컬 `.env` 파일 (권장: 매번 입력할 필요 없음)** — `npm run server` / `npm run dev` 가 프로젝트 루트의 `.env` 를 자동으로 읽는다(Node 22.9 이상의 `--env-file-if-exists`).
+API 키는 **로그인한 사용자가 ‘설정 → AI 사진 설명’ 화면에서 직접 입력**한다. 서버가 AES-256-GCM 으로 암호화해 DB 에 저장하며(암호화 키는 서버 환경 변수 `APP_SECRET` 에서 파생), 저장한 뒤에는 화면·API·로그 어디에도 원문을 돌려주지 않는다(‘설정됨/미설정’만 표시). 브라우저 번들·localStorage·프로젝트 JSON·Git 에도 저장하지 않는다. 키는 사용자별로 분리되어 다른 사용자(관리자 포함)가 볼 수 없다.
 
-```powershell
-cd C:\Temp\real-estate
-Copy-Item .env.example .env      # 그다음 .env 를 열어 OPENAI_API_KEY= 뒤에 키를 적는다
-npm run dev
-```
-
-- `.env` 는 `.gitignore` 로 Git 에서 제외된다. 키를 `.env.example`(저장소에 올라가는 예시 파일)이나 소스·README 에 적지 마세요.
-- 형식은 따옴표 없이 `이름=값` 한 줄씩. 비워 둔 값(`OPENAI_API_KEY=`)은 미설정으로 취급한다. PowerShell 의 `$env:` 로 이미 설정한 값이 있으면 그 값이 `.env` 보다 우선한다.
-- 서버 시작 스크립트는 `--use-system-ca` 로 실행되어 Windows 인증서 저장소(사내 TLS 검사 인증서 포함)를 신뢰한다(Node 22.15 이상). `NODE_OPTIONS` 를 `.env` 에 적어도 이미 시작된 프로세스에는 적용되지 않기 때문에 시작 명령에 직접 넣었다.
-- 사내 PC 가 아니라 공용 PC 라면 `.env` 에 키를 남기지 말고 방법 B 를 쓰세요.
-
-**방법 B. PowerShell 환경 변수 (창을 닫으면 사라짐)**
-
-```powershell
-cd C:\Temp\real-estate
-$env:OPENAI_API_KEY = "sk-..."     # 현재 PowerShell 창에서만 유효
-npm run dev                         # 같은 창에서 서버를 (다시) 시작
-```
-
-환경 변수와 `.env` 는 서버를 시작할 때 읽으므로 값을 바꾸면 서버를 다시 시작한다.
+- 이전 버전의 `OPENAI_API_KEY` 등 **환경 변수 키는 더 이상 사용하지 않는다.**
+- 서버 시작 스크립트는 `--use-system-ca` 로 실행되어 Windows 인증서 저장소(사내 TLS 검사 인증서 포함)를 신뢰한다(Node 22.15 이상).
+- `.env` 값을 바꾸면 서버를 다시 시작한다. 같은 이름의 `$env:` 값이 있으면 그 값이 `.env` 보다 우선한다.
+- `APP_SECRET` 을 바꾸거나 잃어버리면 저장된 키를 복호화할 수 없어 사용자가 다시 입력해야 한다. 개발 환경에서 비워 두면 `data/.dev-app-secret` 이 자동 생성된다.
 
 ### 8-2. 앱 설정 위치와 연결 테스트
 
-1. 상단 **‘설정’ 탭 → ‘AI 사진 설명’** (기존에 설정 화면이 없어 새 탭으로 추가했다).
-2. ‘AI 사진 설명 사용’ 체크 (기본 꺼짐), 공급자 OpenAI, **모델 ID**(시작값 `gpt-5.4-mini`, 변경 가능 — 바꾸면 연결 테스트 상태가 초기화된다).
-3. ‘API 키’가 **설정됨**인지 확인 후 **‘연결 테스트’** — 매물 사진이 아닌 개인정보 없는 도형 이미지 1장으로 인증·이미지 입력·구조화된 응답까지 확인한다. 실패하면 인증 실패 / 모델 오류 / 사용량 제한 / 네트워크 오류 / 시간 초과를 구분해 안내한다.
+1. 사이드바 **‘설정’ → ‘AI 사진 설명’**.
+2. ‘AI 사진 설명 사용’ 켜기(기본 꺼짐), **AI 공급자** 선택(OpenAI / Google Gemini / Anthropic Claude), **모델 ID**(OpenAI 시작값 `gpt-5.4-mini`, 변경 가능 — 바꾸면 연결 테스트 상태가 초기화된다). 공급자를 바꾸면 모델·연결 테스트·외부 전송 확인이 초기화된다.
+3. **API 키 입력란**에 본인 키를 붙여넣고 ‘키 저장’ → 상태가 **설정됨**으로 바뀐다(원문은 다시 표시되지 않음). 그다음 **‘연결 테스트’** — 매물 사진이 아닌 개인정보 없는 도형 이미지 1장으로 인증·이미지 입력·구조화된 응답까지 확인한다. 실패하면 인증 실패 / 모델 오류 / 사용량 제한 / 네트워크 오류 / 시간 초과를 구분해 안내한다.
 
 ### 8-3. 사진 한 장 생성
 
@@ -162,21 +156,14 @@ npm run dev                         # 같은 창에서 서버를 (다시) 시작
 
 전송되는 것: 메타데이터(EXIF 위치정보 등)를 제거하고 긴 변 1280px 이하로 줄인 **사본** 1장과 사용자가 고른 공간 라벨(예: 거실)뿐이다. 주소·연락처·매물 JSON·비교 데이터는 보내지 않고, OpenAI 요청은 `store:false`(응답 저장 안 함, 단 공급자의 오남용 감시 로그는 최대 30일 보관될 수 있음), 웹 검색·도구 없이 보낸다. **미리보기와 MP4 렌더에서는 AI를 호출하지 않는다.** 키가 없거나 요청이 실패해도 수동 편집·기존 렌더는 그대로 쓸 수 있다.
 
-### 8-4. OpenAI 호환 게이트웨이(사내/사설 API) 추가
+### 8-4. OpenAI 호환 API (관리자 전용)
 
-OpenAI SDK 호환 **Chat Completions** 형식(`POST {BASE_URL}/chat/completions`, `Authorization: Bearer <키>`)을 쓰는 게이트웨이를 두 번째 공급자로 선택할 수 있다. 전송처·키·모델을 모두 **백엔드 환경 변수**로 지정하며, `OPENAI_COMPAT_BASE_URL` 이 없으면 공급자가 등록되지 않아 설정 화면에 나타나지 않는다.
+OpenAI SDK 호환 **Chat Completions** 형식(`POST {베이스 URL}/chat/completions`, `Authorization: Bearer <키>`)을 쓰는 사내·사설 게이트웨이는 **관리자 계정만** 설정할 수 있다(일반 사용자 화면에는 나타나지 않고 서버도 거부한다).
 
-```powershell
-$env:OPENAI_COMPAT_BASE_URL = "https://gateway.example.com/api/v2"   # https 만 허용 (루프백 http 는 개발용)
-$env:OPENAI_COMPAT_API_KEY  = "..."                                   # 화면·로그·저장 금지
-$env:OPENAI_COMPAT_LABEL    = "사내 게이트웨이"                        # 선택: 설정 화면 표시 이름
-$env:OPENAI_COMPAT_DEFAULT_MODEL = "gpt-5.1"                          # 선택: 기본 gpt-5.1 (게이트웨이 문서의 예시 모델명, 이미지 입력 지원은 미확인)
-$env:OPENAI_COMPAT_JSON_MODE = "json_schema"                          # 선택: 게이트웨이가 response_format 을 거부하면 "prompt"
-npm run dev
-```
+1. 관리자로 로그인 → ‘설정’ 아래쪽 **‘OpenAI 호환 API’** 카드에 베이스 URL(https 만 허용, 예: `https://gateway.example.com/api/v2`), 표시 이름, JSON 모드(게이트웨이가 `response_format` 을 거부하면 `prompt`)를 입력하고 ‘호환 API 설정 저장’.
+2. 저장하면 공급자 목록에 ‘표시 이름 (관리자 전용)’ 이 생기고 키 입력란이 나타난다. 키를 저장하고 그 공급자를 선택해 연결 테스트를 한다.
 
-- 설정 탭에서 공급자를 선택하면 모델 ID가 `OPENAI_COMPAT_DEFAULT_MODEL` 로 바뀌고, 연결 테스트·외부 전송 확인을 다시 거친다. 전송처 호스트와 데이터 취급 안내가 설정 화면과 전송 확인창에 표시된다.
-- 요청에는 처리한 사진 1장과 공간 라벨만 들어가고 `store`·도구 파라미터는 보내지 않는다. 보관·로그·학습 정책은 게이트웨이 운영 주체의 정책을 따른다. 응답은 OpenAI와 동일하게 Zod 로 다시 검증한다.
+- 요청에는 처리한 사진 1장과 공간 라벨만 들어가고 `store`·도구 파라미터는 보내지 않는다. 보관·로그·학습 정책은 게이트웨이 운영 주체의 정책을 따른다. 응답은 Zod 로 다시 검증한다.
 - **조직(회사)의 AI 플랫폼으로 개인 사업(부동산 중개) 자료와 매물 사진을 보내는 것이 허용되는지 먼저 확인하세요.** 사내망 전용 주소는 해당 네트워크에서만 접속된다. 사내 프록시(PAC)와 인증서 설정은 아래 8-5를 따른다.
 - 모델의 이미지 입력·구조화 출력 지원 여부는 문서에 없어 확인하지 못했다. 연결 테스트가 이 둘을 함께 확인한다(실패 시 `MODEL`/`INVALID_RESPONSE`/`PROVIDER_ERROR` 로 구분 표시).
 
@@ -209,7 +196,7 @@ AI_PAC_URL=http://wpad.example.com/proxy.pac
 
 | 안내 | 원인 / 조치 |
 | --- | --- |
-| API 키가 설정되지 않았습니다 | `.env` 의 `OPENAI_API_KEY=`(호환 게이트웨이는 `OPENAI_COMPAT_API_KEY=`) 값을 채우거나 `$env:` 로 설정한 뒤 서버(`npm run dev`) 다시 시작 |
+| API 키가 설정되지 않았습니다 | ‘설정 → AI 사진 설명’ 에서 선택한 공급자의 키를 입력·저장 (환경 변수 키는 사용하지 않음) |
 | 인증에 실패했습니다 | 키 오타·폐기 여부, 프로젝트의 모델 사용 권한 확인 |
 | 모델을 사용할 수 없습니다 | 설정의 모델 ID 확인(계정에서 쓸 수 있는 모델로 변경) 후 연결 테스트 |
 | 사용량 제한에 도달했습니다 | 잠시 후 재시도, 요청 한도·결제 한도 확인 |
@@ -221,25 +208,61 @@ AI_PAC_URL=http://wpad.example.com/proxy.pac
 ### 8-7. 검증 방법: 모의 테스트와 실호출은 다르다
 
 - **모의 테스트(자동)**: `npm test` 는 공급자 호출(fetch)을 모의 처리한다. 키·네트워크 없이 키 미설정, 잘못된 모델, 타임아웃, 잘못된 JSON, 수동 설명 보존, 교체된 사진의 응답 폐기, 동의 없는 전송 차단, 자막 변경 후 승인 무효화 등을 검증한다. 이는 **실제 OpenAI 호출이 성공했다는 뜻이 아니다.**
-- **화면 흐름 확인(키 없이, 로컬 모의 서버)**: 개발 전용 모의 서버로 UI 흐름만 확인할 수 있다 (실제 OpenAI 아님).
+- **화면 흐름 확인(키 없이, 로컬 모의 서버)**: 개발 전용 모의 서버로 OpenAI 공급자의 UI 흐름만 확인할 수 있다 (실제 OpenAI 아님, `NODE_ENV=production` 에서는 무시됨). 키 입력란에는 아무 문자열(`mock-not-real`)을 저장한다.
   ```powershell
   npm run mock:openai                 # 창 1: 로컬 모의 서버 (MOCK_MODE=auth|rate|model|badjson|slow 로 오류도 재현)
-  $env:OPENAI_API_KEY = "mock-not-real"
   $env:OPENAI_RESPONSES_URL_LOCAL_TEST = "http://127.0.0.1:8799/v1/responses"   # 루프백 주소만 허용됨
-  npm run dev                         # 창 2
+  npm run dev                         # 창 2 → 설정에서 OpenAI 키 입력란에 mock-not-real 저장
   ```
-- **실호출 확인 절차**: ① 8-1 로 실제 키 설정 후 서버 시작 → ② 설정 탭에서 AI 켜기 → ③ ‘연결 테스트’ 성공 확인(테스트 이미지만 전송) → ④ 가상 샘플 사진(`samples` 의 테스트 이미지)에 ‘전송 허용’을 체크하고 1장 생성 → ⑤ 초안 형식(30자 이내, 한국어)과 `needsReview` 를 사람이 확인. 실제 매물 사진은 개인정보 검토와 전송 허용을 마친 뒤에만 사용한다.
+- **실호출 확인 절차**: ① 설정 화면에서 실제 키 저장 → ② AI 켜기 → ③ ‘연결 테스트’ 성공 확인(테스트 이미지만 전송) → ④ 가상 샘플 사진에 ‘전송 허용’을 체크하고 1장 생성 → ⑤ 초안 형식(30자 이내, 한국어)과 `needsReview` 를 사람이 확인. 실제 매물 사진은 개인정보 검토와 전송 허용을 마친 뒤에만 사용한다.
 
-## 9. 폴더 구조
+## 9. 사용자·관리자·매물 상태
+
+- **로그인:** 아이디(영문 소문자·숫자·`.`·`_`·`-`, 3~32자)와 비밀번호(영문+숫자 10자 이상). 세션은 HttpOnly 쿠키이며 7일 미사용 또는 30일 후 만료된다. 같은 아이디·접속지에서 5회 실패하면 15분간 로그인이 잠긴다. 비밀번호는 scrypt 로 해시해 저장한다.
+- **관리자(admin):** 사이드바 ‘사용자’ 에서 계정 추가(임시 비밀번호 발급 — 사용자는 첫 로그인 때 변경해야 함), 역할 변경, 비활성화/활성화, 임시 비밀번호 재발급을 한다. 마지막 관리자와 본인 계정은 비활성화·강등할 수 없다. **관리자도 다른 사용자의 매물·사진·API 키는 볼 수 없다**(매물 개수만 표시).
+- **내 매물:** 사용자는 본인이 만든 매물만 본다(다른 사용자의 매물 주소로 접근하면 404). 매물별 작업 상태는 **저장 · 진행중 · 완료 · 삭제** 이며 목록 또는 편집 화면에서 바꾼다. ‘삭제’는 휴지통(복원 가능)이고, 삭제 상태에서만 ‘영구 삭제’(사진·결과 영상 포함)가 가능하다. 작업 상태는 승인·검증과 별개이며 ‘완료’로 바꿔도 게시용 검증은 그대로 적용된다.
+- **AI 공급자:** 사용자마다 OpenAI / Gemini / Claude 중 선택하고 본인 키를 입력한다(8장). 관리자만 OpenAI 호환 API 를 추가로 설정한다.
+- 사진 저장 한도는 사용자당 기본 500MB(`MAX_USER_MEDIA_MB`). 사진은 로그인한 소유자만 `/api/media/…` 로 볼 수 있다.
+
+## 10. 서버 배포 (Cafe24 안내)
+
+> **Cafe24 ‘뉴아우토반’ 호스팅은 PHP/MariaDB 공유 호스팅이라 이 앱(Node.js + Chrome 기반 Remotion 렌더)을 실행할 수 없다.** Node.js 를 쓸 수 있는 **Cafe24 ‘Node.js VPS 호스팅’** 또는 일반 VPS/클라우드를 사용한다(영상 렌더는 CPU·메모리를 많이 쓰므로 메모리 4GB 이상을 권장한다). 상품 사양은 신청 전에 Cafe24 에서 직접 확인한다.
+
+Linux VPS 기준 개요 (Node.js 22.15 이상, Chrome/Chromium 설치, 한글 폰트(예: Noto Sans KR) 설치 필요):
+
+1. 소스를 서버에 두고 `npm ci` → `npm run build`(`dist/app` 생성).
+2. 환경 변수(`.env` 파일 권한 600):
+   ```
+   NODE_ENV=production
+   APP_ORIGIN=https://shorts.example.com     # 공개 주소 (Host/Origin 검증)
+   APP_SECRET=<32자 이상 무작위 문자열>        # API 키 암호화용. DB 와 따로 백업
+   ADMIN_USERNAME=admin
+   ADMIN_INITIAL_PASSWORD=<임시 비밀번호>      # 첫 기동 때만 사용, 첫 로그인에서 변경
+   TRUST_PROXY=1                              # Nginx 뒤에서만
+   HOST=127.0.0.1
+   PORT=8787
+   DATA_DIR=/var/lib/real-estate
+   BROWSER_EXECUTABLE=/usr/bin/chromium       # 설치한 Chrome 경로
+   ```
+3. PM2 로 상시 실행: `pm2 start npm --name real-estate -- run start` (`npm run start` 는 정적 파일 `dist/app` 과 API 를 한 포트에서 서빙한다).
+4. Nginx 리버스 프록시 + HTTPS(Let’s Encrypt 등). 운영에서는 쿠키에 `Secure`, 응답에 HSTS·CSP 가 붙는다. 영상 업로드·다운로드를 위해 `client_max_body_size` 를 넉넉히 설정한다.
+5. 백업: `DATA_DIR`(특히 `app.db`, `users/`)과 `APP_SECRET`.
+
+- 운영 모드는 `APP_ORIGIN`·`APP_SECRET` 이 없으면 시작하지 않는다.
+- Linux 서버에서 `npm run start` 의 `--use-system-ca` 는 무해하다. 사내망(PAC) 설정은 필요 없으면 비워 둔다.
+- 이 프로그램 외에 서버 OS 보안 업데이트, 방화벽, 로그 관리, 개인정보 처리 방침 등 운영 책임은 운영자에게 있다. 사진은 서버 디스크에 저장되므로 개인정보(주소·사진) 처리 기준을 확인한다.
+- UI 템플릿은 공식 shadcn/ui(MIT) 패턴을 직접 구현했다. shadcn.io 의 유료(Pro) 블록은 사용하지 않았으며([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)), 상업 서비스에 shadcn.io 의 별도 템플릿을 쓰려면 해당 사이트의 라이선스를 확인한다.
+
+## 11. 폴더 구조
 
 ```
-src/lib/            스키마, 검증, 승인, 비교 엔진·카드, CSV 가져오기, 스토리보드, YouTube 초안
+src/lib/            스키마, 검증, 승인, 비교 엔진·카드, CSV 가져오기, 스토리보드, YouTube 초안, 앱 공용 타입(app-types)
 src/lib/ai/         AI 사진 설명 공통 로직 (응답 스키마, 초안·자막 적용 규칙, 일괄 실행)
 src/remotion/       Remotion 컴포지션 (ListingShort)
-src/app/            React UI (Vite)
+src/app/            React UI (Vite, Tailwind v4 + shadcn/ui): pages/, components/ui/, 편집 탭
 src/render/         Remotion 번들·렌더 공통 모듈
-server/             로컬 API (127.0.0.1 전용)
-server/ai/          공급자(OpenAI)·레지스트리·설정·사진 처리·서비스
+server/             API 서버: 인증(auth)·DB(db, SQLite)·키 금고(vault)·프로젝트(projects)·HTTP 보안(http)
+server/ai/          공급자(OpenAI·Gemini·Claude·호환)·레지스트리·설정·사진 처리·서비스
 scripts/            render / import-molit / make-samples / stills / mock-openai (+ CLI 가드 테스트)
 samples/, public/sample-media/   가상 샘플
 docs/               광고 규칙 정리

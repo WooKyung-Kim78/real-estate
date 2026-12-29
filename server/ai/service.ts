@@ -1,48 +1,38 @@
 import crypto from 'node:crypto';
+import type { ConnectionState, PublicAiSettings } from '../../src/lib/app-types';
 import { imageVersionOf, aiSendEligibility, makeDraft, parseModelJson } from '../../src/lib/ai/guard';
 import { CaptionError, ERROR_MESSAGE, type AiDraft, type CaptionErrorCode } from '../../src/lib/ai/types';
 import type { Project } from '../../src/lib/schema';
 import { sanitizeForUpload } from './sanitize';
 import { makeConnectionTestImage } from './testImage';
 import type { ProviderRegistry } from './registry';
-import { patchSettings, type AiSettings, type ConnectionState, type SettingsStore } from './settings';
+import { patchSettings, type AiSettings, type SettingsStore } from './settings';
+
+export type { ConnectionState, PublicAiSettings };
 
 export interface AiServiceDeps {
   registry: ProviderRegistry;
   store: SettingsStore;
-  /** 보통 process.env. 키는 여기서만 읽는다. */
+  /** 사용자의 자격 증명 맵: 공급자의 keyEnvName → 복호화된 키. 서버 밖으로 나가지 않는다. */
   env: Record<string, string | undefined>;
   readProject(id: string): Project | null;
-  /** public/ 기준 상대 경로의 파일을 읽는다 (허용 폴더 밖이면 null) */
+  /** 사진 src 에 해당하는 파일을 읽는다 (허용 폴더 밖이거나 다른 사용자의 파일이면 null) */
   readPhotoFile(src: string): Promise<Uint8Array | null>;
   sanitize?: typeof sanitizeForUpload;
   makeTestImage?: typeof makeConnectionTestImage;
   now?: () => Date;
   timeoutMs?: number;
-  /** 동시에 공급자에 보내는 요청 수 (기본 2) */
+  /** 동시에 공급자에 보내는 요청 수 (기본 2). limiter 를 주입하면 여러 요청·사용자가 한도를 공유한다. */
   maxConcurrent?: number;
+  limiter?: Semaphore;
   log?: (msg: string, fields: Record<string, unknown>) => void;
-}
-
-export interface PublicAiSettings {
-  enabled: boolean;
-  provider: string;
-  model: string;
-  /** 선택 가능한 공급자(구현·등록된 것만) */
-  providers: { id: string; label: string; defaultModel: string; keyEnvName: string; destination: string; dataNotice: string; keyConfigured: boolean }[];
-  /** ‘설정됨/미설정’ 여부만. 키 원문은 어디에도 없다. */
-  keyConfigured: boolean;
-  consentAcknowledged: boolean;
-  /** 공급자 호출 경로: direct | proxy | pac (프록시 주소 자체는 노출하지 않는다) */
-  network: 'direct' | 'proxy' | 'pac';
-  connection: ConnectionState;
 }
 
 export type GenerateResult =
   | { ok: true; draft: AiDraft; request: { photoId: string; imageVersion: string } }
   | { ok: false; discarded: true; reason: 'PHOTO_REPLACED' | 'PHOTO_NOT_FOUND' };
 
-class Semaphore {
+export class Semaphore {
   private active = 0;
   private queue: (() => void)[] = [];
   constructor(private readonly max: number) {}
@@ -63,7 +53,7 @@ export const sha256Hex = (b: Uint8Array) => crypto.createHash('sha256').update(b
 export class AiService {
   private readonly limiter: Semaphore;
   constructor(private readonly d: AiServiceDeps) {
-    this.limiter = new Semaphore(d.maxConcurrent ?? 2);
+    this.limiter = d.limiter ?? new Semaphore(d.maxConcurrent ?? 2);
   }
   private now = () => (this.d.now ?? (() => new Date()))();
   private log = (msg: string, f: Record<string, unknown>) => (this.d.log ?? ((m, x) => console.log(`[ai] ${m}`, JSON.stringify(x))))(msg, f);
@@ -75,7 +65,15 @@ export class AiService {
       enabled: s.enabled,
       provider: s.provider,
       model: s.model,
-      providers: this.d.registry.selectable().map((x) => ({ id: x.id, label: x.label, defaultModel: x.defaultModel, keyEnvName: x.keyEnvName, destination: x.destination(), dataNotice: x.dataNotice, keyConfigured: x.isKeyConfigured(this.d.env) })),
+      providers: this.d.registry.selectable().map((x) => ({
+        id: x.id,
+        label: x.label,
+        defaultModel: x.defaultModel,
+        destination: x.destination(),
+        dataNotice: x.dataNotice,
+        keyConfigured: x.isKeyConfigured(this.d.env),
+        adminOnly: this.d.registry.isAdminOnly(x.id),
+      })),
       keyConfigured: !!p?.isKeyConfigured(this.d.env),
       consentAcknowledged: s.consent?.provider === s.provider,
       network: this.d.registry.networkMode,
@@ -99,7 +97,7 @@ export class AiService {
     if (!s.enabled) throw new CaptionError('AI_DISABLED');
     const provider = this.d.registry.get(s.provider);
     if (!provider) throw new CaptionError('PROVIDER_UNAVAILABLE');
-    if (!provider.isKeyConfigured(this.d.env)) throw new CaptionError('NO_KEY', undefined, `API 키가 설정되지 않았습니다. 백엔드 환경 변수 ${provider.keyEnvName} 를 설정한 뒤 서버를 다시 시작하세요.`);
+    if (!provider.isKeyConfigured(this.d.env)) throw new CaptionError('NO_KEY');
     return provider;
   }
 

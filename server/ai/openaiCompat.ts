@@ -4,13 +4,8 @@ import { toNetworkError } from './network';
 import { classifyOpenAiFailure } from './openai';
 
 /**
- * OpenAI 호환 Chat Completions 게이트웨이 공급자 (사내/사설 게이트웨이 등).
- * 전송처·키·모델은 모두 로컬 백엔드 환경 변수로 지정하며, 환경 변수가 없으면 등록되지 않아 설정 화면에 나타나지 않는다.
- *   OPENAI_COMPAT_BASE_URL       예: https://gateway.example.com/api/v2  (https 만, 개발 모의 서버용 루프백 http 허용)
- *   OPENAI_COMPAT_API_KEY        Bearer 키 (화면·로그·저장 금지)
- *   OPENAI_COMPAT_DEFAULT_MODEL  선택. 기본 gpt-5.1
- *   OPENAI_COMPAT_LABEL          선택. 설정 화면에 보일 이름
- *   OPENAI_COMPAT_JSON_MODE      json_schema(기본) | prompt  — 게이트웨이가 response_format 을 거부하면 prompt
+ * OpenAI 호환 Chat Completions 게이트웨이 공급자 (사내/사설 게이트웨이 등). **관리자 전용**이다.
+ * 주소·표시 이름·JSON 모드는 관리자가 설정 화면에서 입력해 DB 에 저장하고, 키는 다른 공급자와 같이 암호화 보관소에 저장한다.
  * 요청 본문에는 처리된 사진 1장과 사용자가 확인한 공간 라벨만 넣고 도구는 쓰지 않는다. 응답은 항상 Zod 로 다시 검증한다.
  */
 
@@ -23,25 +18,30 @@ export interface CompatConfig {
   jsonMode: 'json_schema' | 'prompt';
 }
 
-/** 환경 변수에서 설정을 읽는다. 없거나 안전하지 않으면(비 https, 인증정보 포함 등) undefined. */
-export function readCompatConfig(env: Record<string, string | undefined>): CompatConfig | undefined {
-  const raw = env.OPENAI_COMPAT_BASE_URL?.trim();
-  if (!raw) return undefined;
+/**
+ * 관리자 입력 검증. https 만 허용하며(개발에서만 루프백 http 허용), 주소에 인증정보·쿼리·해시가 있으면 거부한다.
+ * 서버가 이 주소로 요청을 보내므로(SSRF 위험) 관리자만 설정할 수 있고, 운영에서는 https 외 주소와 내부망 루프백을 받지 않는다.
+ */
+export function validateCompatInput(
+  raw: { baseUrl?: unknown; label?: unknown; jsonMode?: unknown; defaultModel?: unknown },
+  opts: { allowLoopbackHttp?: boolean } = {},
+): { ok: true; config: CompatConfig } | { ok: false; message: string } {
+  const baseUrl = typeof raw.baseUrl === 'string' ? raw.baseUrl.trim() : '';
   let u: URL;
   try {
-    u = new URL(raw);
+    u = new URL(baseUrl);
   } catch {
-    return undefined;
+    return { ok: false, message: '주소 형식이 올바르지 않습니다 (예: https://gateway.example.com/api/v2)' };
   }
   const loopback = u.hostname === '127.0.0.1' || u.hostname === 'localhost';
-  if (u.username || u.password) return undefined;
-  if (!(u.protocol === 'https:' || (u.protocol === 'http:' && loopback))) return undefined;
-  return {
-    baseUrl: u.toString().replace(/\/+$/, ''),
-    label: env.OPENAI_COMPAT_LABEL?.trim() || 'OpenAI 호환 API',
-    defaultModel: env.OPENAI_COMPAT_DEFAULT_MODEL?.trim() || 'gpt-5.1',
-    jsonMode: env.OPENAI_COMPAT_JSON_MODE?.trim() === 'prompt' ? 'prompt' : 'json_schema',
-  };
+  if (u.username || u.password) return { ok: false, message: '주소에 사용자 이름·비밀번호를 넣을 수 없습니다' };
+  if (u.search || u.hash) return { ok: false, message: '주소에 쿼리(?)나 해시(#)를 넣을 수 없습니다' };
+  if (!(u.protocol === 'https:' || (u.protocol === 'http:' && loopback && opts.allowLoopbackHttp))) return { ok: false, message: 'https 주소만 사용할 수 있습니다' };
+  if (loopback && !opts.allowLoopbackHttp) return { ok: false, message: '서버 자신(localhost)을 가리키는 주소는 사용할 수 없습니다' };
+  const label = (typeof raw.label === 'string' ? raw.label.trim() : '').slice(0, 40) || 'OpenAI 호환 API';
+  const jsonMode = raw.jsonMode === 'prompt' ? 'prompt' : 'json_schema';
+  const defaultModel = (typeof raw.defaultModel === 'string' ? raw.defaultModel.trim() : '') || 'gpt-5.1';
+  return { ok: true, config: { baseUrl: u.toString().replace(/\/+$/, ''), label, defaultModel, jsonMode } };
 }
 
 export function buildCompatRequest(input: VisionCaptionInput, jsonMode: CompatConfig['jsonMode']): Record<string, unknown> {

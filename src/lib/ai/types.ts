@@ -69,8 +69,8 @@ export const ERROR_MESSAGE: Record<CaptionErrorCode, string> = {
   AI_DISABLED: 'AI 사진 설명이 꺼져 있습니다. 설정에서 켜세요.',
   PROVIDER_UNAVAILABLE: '선택한 AI 공급자를 사용할 수 없습니다. 설정을 확인하세요.',
   CONSENT_REQUIRED: '사진을 외부 AI 공급자에 전송하기 전에 안내 확인이 필요합니다.',
-  NO_KEY: 'API 키가 설정되지 않았습니다. 선택한 공급자의 키 환경 변수(설정 화면에 표시)를 백엔드에 설정한 뒤 서버를 다시 시작하세요.',
-  AUTH: '인증에 실패했습니다. API 키가 올바른지, 해당 계정·프로젝트에 모델 사용 권한이 있는지 확인하세요.',
+  NO_KEY: 'API 키가 저장되어 있지 않습니다. 설정 > AI 사진 설명에서 선택한 공급자의 API 키를 저장하세요.',
+  AUTH: '인증에 실패했습니다. 저장한 API 키가 올바른지, 해당 계정·프로젝트에 모델 사용 권한이 있는지 확인하세요.',
   MODEL: '모델을 사용할 수 없습니다. 모델 ID 가 올바른지, 계정에서 사용 가능한 모델인지 확인하세요.',
   RATE_LIMIT: '사용량 제한(요청 한도 또는 결제 한도)에 도달했습니다. 잠시 후 다시 시도하거나 사용량·결제 설정을 확인하세요.',
   NETWORK: '네트워크 오류로 공급자에 연결하지 못했습니다. 인터넷·프록시·방화벽을 확인하세요.',
@@ -114,7 +114,7 @@ export interface VisionCaptionProvider {
   readonly id: string;
   readonly label: string;
   readonly defaultModel: string;
-  /** 키를 읽는 백엔드 환경 변수 이름 (값이 아니라 이름만 화면에 보여 준다) */
+  /** 자격 증명 맵에서 이 공급자의 키를 찾는 이름 (사용자별 암호화 보관소에서 복호화한 키를 서버 안에서만 이 이름으로 전달한다) */
   readonly keyEnvName: string;
   /** 외부 전송 안내에 표시하는 공급자별 데이터 취급 설명 (과장 없이 보관 가능성을 밝힌다) */
   readonly dataNotice: string;

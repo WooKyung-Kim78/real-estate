@@ -1,20 +1,14 @@
-import fs from 'node:fs';
-import path from 'node:path';
+import type { ConnectionState } from '../../src/lib/app-types';
+import type { Db } from '../db';
 import type { ProviderRegistry } from './registry';
+import type { CompatConfig } from './openaiCompat';
 
 /**
- * AI 사진 설명 설정 (서버 로컬 파일 data/settings.json, Git 제외).
- * API 키는 여기에 저장하지 않는다. 키는 백엔드 환경 변수에서만 읽고 ‘설정됨/미설정’ 여부만 노출한다.
+ * AI 사진 설명 설정은 사용자별로 DB(ai_settings)에 저장한다.
+ * API 키는 여기에 저장하지 않는다 (암호화 보관소 server/vault.ts). 설정에는 ‘설정됨/미설정’ 여부조차 두지 않는다.
  */
 
-export interface ConnectionState {
-  status: 'untested' | 'ok' | 'failed';
-  testedAt?: string;
-  provider?: string;
-  model?: string;
-  errorCode?: string;
-  message?: string;
-}
+export type { ConnectionState };
 
 export interface AiSettings {
   /** 기본값 꺼짐 */
@@ -55,33 +49,6 @@ export interface SettingsStore {
   save(s: AiSettings): void;
 }
 
-export class FileSettingsStore implements SettingsStore {
-  constructor(
-    private readonly file: string,
-    private readonly registry: ProviderRegistry,
-  ) {}
-  load(): AiSettings {
-    const base = defaultSettings(this.registry);
-    try {
-      const raw = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-      const provider = this.registry.get(raw.provider) ? raw.provider : base.provider;
-      return {
-        enabled: raw.enabled === true,
-        provider,
-        model: typeof raw.model === 'string' && MODEL_ID_RE.test(raw.model) ? raw.model : this.registry.get(provider)!.defaultModel,
-        consent: raw.consent && raw.consent.provider === provider ? { provider, acknowledgedAt: String(raw.consent.acknowledgedAt) } : null,
-        connection: raw.connection?.status ? raw.connection : { status: 'untested' },
-      };
-    } catch {
-      return base;
-    }
-  }
-  save(s: AiSettings): void {
-    fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    fs.writeFileSync(this.file, JSON.stringify(s, null, 2));
-  }
-}
-
 export class MemorySettingsStore implements SettingsStore {
   constructor(private s: AiSettings) {}
   load() {
@@ -89,5 +56,63 @@ export class MemorySettingsStore implements SettingsStore {
   }
   save(s: AiSettings) {
     this.s = structuredClone(s);
+  }
+}
+
+type Stored = Partial<AiSettings> & { compat?: CompatConfig | null };
+
+/** 사용자 한 명의 설정(+ 관리자의 OpenAI 호환 API 구성)을 DB 한 행에 보관한다. */
+export class DbSettingsStore implements SettingsStore {
+  constructor(
+    private readonly db: Db,
+    private readonly userId: string,
+    private readonly registry: ProviderRegistry,
+  ) {}
+
+  private raw(): Stored {
+    const r = this.db.prepare('SELECT data FROM ai_settings WHERE user_id = ?').get(this.userId) as { data: string } | undefined;
+    try {
+      return r ? (JSON.parse(r.data) as Stored) : {};
+    } catch {
+      return {};
+    }
+  }
+  private write(s: Stored) {
+    this.db.prepare('INSERT INTO ai_settings (user_id, data) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET data = excluded.data').run(this.userId, JSON.stringify(s));
+  }
+
+  load(): AiSettings {
+    const base = defaultSettings(this.registry);
+    const raw = this.raw();
+    // 저장된 공급자를 더 이상 쓸 수 없으면(예: 관리자 권한을 잃음) 기본값으로 되돌린다
+    const provider = typeof raw.provider === 'string' && this.registry.get(raw.provider) ? raw.provider : base.provider;
+    const keepModel = provider === raw.provider && typeof raw.model === 'string' && MODEL_ID_RE.test(raw.model);
+    return {
+      enabled: raw.enabled === true,
+      provider,
+      model: keepModel ? (raw.model as string) : this.registry.get(provider)!.defaultModel,
+      consent: raw.consent && raw.consent.provider === provider ? { provider, acknowledgedAt: String(raw.consent.acknowledgedAt) } : null,
+      connection: provider === raw.provider && raw.connection?.status ? raw.connection : { status: 'untested' },
+    };
+  }
+  save(s: AiSettings): void {
+    this.write({ ...this.raw(), ...s });
+  }
+
+  loadCompat(): CompatConfig | null {
+    return this.raw().compat ?? null;
+  }
+  saveCompat(c: CompatConfig | null): void {
+    this.write({ ...this.raw(), compat: c });
+  }
+}
+
+/** 레지스트리를 만들기 전에 관리자의 OpenAI 호환 API 구성만 읽는다 */
+export function readStoredCompat(db: Db, userId: string): CompatConfig | null {
+  const r = db.prepare('SELECT data FROM ai_settings WHERE user_id = ?').get(userId) as { data: string } | undefined;
+  try {
+    return r ? ((JSON.parse(r.data) as Stored).compat ?? null) : null;
+  } catch {
+    return null;
   }
 }

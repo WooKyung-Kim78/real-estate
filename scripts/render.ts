@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ExportBlockedError, planRender, type ExportMode } from '../src/lib/exportGuard';
+import { isUserMedia } from '../src/lib/media';
 import { parseProject } from '../src/lib/schema';
 
 /**
- * 사용법: npm run render -- --project <project.json> [--mode review|publish] [--out out/file.mp4]
+ * 사용법: npm run render -- --project <project.json> [--mode review|publish] [--out out/file.mp4] [--media-dir <업로드 사진 폴더>]
  * 기본은 워터마크가 있는 검토용(review). publish 는 앱과 동일한 검증을 통과해야 하며, 실패하면 렌더하지 않고 종료 코드 2 를 반환한다.
  */
 function arg(name: string): string | undefined {
@@ -40,11 +41,18 @@ async function main() {
   }
   const suffix = plan.effectiveMode === 'publish' ? 'publish' : 'review';
   const out = arg('out') ?? path.join('out', `${project.listing.listingId}-${suffix}.mp4`);
+  // 사용자가 올린 사진(user-media/…)은 --media-dir(해당 사용자의 사진 폴더)에서 렌더 중에만 임시 로컬 서버로 제공한다
+  const mediaDir = arg('media-dir');
+  if (!mediaDir && project.photos.some((p) => isUserMedia(p.src))) {
+    console.error('이 프로젝트는 업로드한 사진(user-media)을 사용합니다. --media-dir <사진 폴더> 를 지정하세요. (앱의 내보내기 버튼은 자동으로 지정합니다)');
+    process.exit(1);
+  }
   // 렌더 모듈은 게시 가드를 통과한 뒤에만 불러온다 (Remotion 번들러는 무거움)
   const { renderProject } = await import('../src/render/renderVideo');
   let last = -1;
   try {
     await renderProject(project, mode, out, {
+      mediaDir,
       onProgress: (p) => {
         const pct = Math.floor(p * 10) * 10;
         if (pct !== last) console.log(`렌더링 ${pct}%`), (last = pct);

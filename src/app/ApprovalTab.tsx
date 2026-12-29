@@ -3,7 +3,10 @@ import { changedVersions, createApproval, VERSION_LABEL } from '../lib/approval'
 import { planRender, type ExportMode } from '../lib/exportGuard';
 import type { Project } from '../lib/schema';
 import { api } from './api';
-import { Check, IssueList, Section } from './ui';
+import { Alert, AlertDescription } from './components/ui/alert';
+import { Button } from './components/ui/button';
+import { Input } from './components/ui/input';
+import { Check, Field, IssueList, Section } from './ui';
 import type { TabProps } from './ListingTab';
 
 const APPROVABLE_WITH = ['NOT_APPROVED', 'APPROVAL_INVALIDATED', 'TEST_DATA', 'APPROVER_MISMATCH'];
@@ -35,7 +38,7 @@ export const ApprovalTab: React.FC<TabProps & { projectId: string; save: () => P
           const j = await api.job(jobId);
           failures = 0;
           setJob({ mode, ...j });
-          if (j.status !== 'running') break;
+          if (j.status !== 'running' && j.status !== 'queued') break;
         } catch (e) {
           // 렌더 중 일시적인 연결 실패는 재시도한다
           if (++failures >= 10) throw e;
@@ -51,9 +54,11 @@ export const ApprovalTab: React.FC<TabProps & { projectId: string; save: () => P
   return (
     <>
       {closed ? (
-        <div className="banner danger">
-          이 매물은 {l.status === 'CONTRACT_COMPLETED' ? '계약이 완료' : '중개의뢰가 철회'}되었습니다. 게시용 내보내기는 차단됩니다. <strong>이미 게시한 영상·설명란이 있다면 담당자가 수정 또는 삭제 여부를 확인하세요.</strong>
-        </div>
+        <Alert variant="destructive" className="mt-4">
+          <AlertDescription>
+            이 매물은 {l.status === 'CONTRACT_COMPLETED' ? '계약이 완료' : '중개의뢰가 철회'}되었습니다. 게시용 내보내기는 차단됩니다. <strong>이미 게시한 영상·설명란이 있다면 담당자가 수정 또는 삭제 여부를 확인하세요.</strong>
+          </AlertDescription>
+        </Alert>
       ) : null}
 
       <Section title="게시 전 검증" note="이 검증은 적법성이나 적정 가격을 보증하지 않습니다. 확인하지 못한 예외는 ‘수동 검토 필요’로 표시되며 담당 개업공인중개사가 직접 확인해야 합니다.">
@@ -62,7 +67,7 @@ export const ApprovalTab: React.FC<TabProps & { projectId: string; save: () => P
         <IssueList title="경고·수동 검토" issues={warnings} kind="warn" />
       </Section>
 
-      <Section title="담당 개업공인중개사 최종 승인" note="승인은 현재 매물 정보·사진·비교 자료·조건의 버전에 대해서만 유효합니다. 가격·사진·거래 상태·비교 자료·조건이 바뀌면 자동으로 무효가 됩니다. (로그인이 없으므로 승인자 확인은 성명 입력으로 갈음하며 본인 확인은 사람이 해야 합니다.)">
+      <Section title="담당 개업공인중개사 최종 승인" note="승인은 현재 매물 정보·사진·비교 자료·조건의 버전에 대해서만 유효합니다. 가격·사진·거래 상태·비교 자료·조건이 바뀌면 자동으로 무효가 됩니다. (승인자 확인은 성명 입력으로 갈음하며 본인 확인은 사람이 해야 합니다.)">
         {project.approval ? (
           <p className={changed.length ? 'warn-text' : 'ok-text'}>
             승인 기록: {project.approval.approvedBy} · {project.approval.approvedAt} {changed.length ? `— 변경됨(${changed.map((k) => VERSION_LABEL[k]).join(', ')}): 무효` : '— 유효'}
@@ -78,35 +83,40 @@ export const ApprovalTab: React.FC<TabProps & { projectId: string; save: () => P
           <Check label="이 앱이 적법성이나 적정 가격을 보증하지 않음을 이해합니다" checked={ack.noGuarantee} onChange={(v) => setAck({ ...ack, noGuarantee: v })} />
         </div>
         <div className="row">
-          <label className="field">
-            <span className="lbl">승인자 성명 (개업공인중개사 {project.office.brokerName || '(미입력)'} 와 일치)</span>
-            <input value={typed} onChange={(e) => setTyped(e.target.value)} />
-          </label>
-          <label className="field wide">
-            <span className="lbl">메모(선택)</span>
-            <input value={note} onChange={(e) => setNote(e.target.value)} />
-          </label>
+          <Field label={`승인자 성명 (개업공인중개사 ${project.office.brokerName || '(미입력)'} 와 일치)`}>
+            <Input value={typed} onChange={(e) => setTyped(e.target.value)} />
+          </Field>
+          <Field label="메모(선택)">
+            <Input value={note} onChange={(e) => setNote(e.target.value)} />
+          </Field>
         </div>
         <div className="row">
-          <button disabled={!canApprove} onClick={() => replace({ ...project, approval: createApproval({ ...project, approval: undefined }, typed.trim(), note) })}>승인</button>
-          {project.approval ? <button className="danger" onClick={() => replace({ ...project, approval: undefined })}>승인 취소</button> : null}
+          <Button disabled={!canApprove} onClick={() => replace({ ...project, approval: createApproval({ ...project, approval: undefined }, typed.trim(), note) })}>승인</Button>
+          {project.approval ? <Button variant="destructive" onClick={() => replace({ ...project, approval: undefined })}>승인 취소</Button> : null}
         </div>
         {!canApprove && blockingErrors.some((e) => !APPROVABLE_WITH.includes(e.code)) ? <p className="note">승인 외의 차단 사유를 먼저 해결해야 승인할 수 있습니다.</p> : null}
       </Section>
 
       <Section title="MP4 내보내기 (1080×1920 · 30fps · H.264 · 무음)">
         <div className="row">
-          <button onClick={() => render('review')}>검토용 MP4 (워터마크 포함)</button>
-          <button disabled={!plan.allowed} onClick={() => render('publish')} title={plan.allowed ? '' : '차단 사유가 있어 게시용으로 내보낼 수 없습니다'}>게시용 MP4 내보내기</button>
+          <Button variant="outline" onClick={() => render('review')}>검토용 MP4 (워터마크 포함)</Button>
+          <Button disabled={!plan.allowed} onClick={() => render('publish')} title={plan.allowed ? '' : '차단 사유가 있어 게시용으로 내보낼 수 없습니다'}>게시용 MP4 내보내기</Button>
           <span className="note">예상 길이 {plan.storyboard.seconds.toFixed(1)}초</span>
         </div>
         {plan.storyboard.warnings.map((w) => <p key={w} className="warn-text">{w}</p>)}
-        {blocked ? <pre className="issues error">{blocked}</pre> : null}
+        {blocked ? <Alert variant="destructive" className="my-3"><AlertDescription><pre className="font-sans text-sm whitespace-pre-wrap">{blocked}</pre></AlertDescription></Alert> : null}
         {job ? (
-          <p>
-            {job.mode === 'publish' ? '게시용' : '검토용'} 렌더: {job.status === 'running' ? `진행 중 ${Math.round(job.progress * 100)}%` : job.status === 'done' ? '완료' : `실패 — ${job.error}`}{' '}
-            {job.file ? <a href={`/out/${job.file}`} target="_blank" rel="noopener noreferrer">{job.file} 열기</a> : null}
-          </p>
+          <div className="my-3 flex flex-col gap-2 text-sm" role="status">
+            <p>
+              {job.mode === 'publish' ? '게시용' : '검토용'} 렌더: {job.status === 'queued' ? '대기 중 (앞선 렌더가 끝나면 시작합니다)' : job.status === 'running' ? `진행 중 ${Math.round(job.progress * 100)}%` : job.status === 'done' ? '완료' : `실패 — ${job.error}`}{' '}
+              {job.file ? <a className="font-medium text-primary underline underline-offset-4" href={api.outputUrl(job.file)} target="_blank" rel="noopener noreferrer">{job.file} 열기</a> : null}
+            </p>
+            {job.status === 'running' ? (
+              <div className="h-2 w-full max-w-md overflow-hidden rounded-full bg-muted" aria-hidden>
+                <div className="h-full bg-primary transition-all" style={{ width: `${Math.round(job.progress * 100)}%` }} />
+              </div>
+            ) : null}
+          </div>
         ) : null}
       </Section>
     </>

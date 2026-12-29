@@ -6,6 +6,12 @@ import { mergeImportedRows, parseMolitCsv, type ImportResult } from '../lib/comp
 import { DEAL_LABEL, formatArea, formatManwon, todayKst } from '../lib/format';
 import { parseAllowedExternalUrl, ALLOWED_LINK_HOSTS } from '../lib/links';
 import type { CompareKind, ComparisonRow } from '../lib/schema';
+import { Alert, AlertDescription, AlertTitle } from './components/ui/alert';
+import { Button } from './components/ui/button';
+import { Input } from './components/ui/input';
+import { Select as UiSelect, SelectContent, SelectItem, SelectTrigger, SelectValue } from './components/ui/select';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './components/ui/table';
+import { Tabs, TabsList, TabsTrigger } from './components/ui/tabs';
 import { Check, Field, Num, Section, Text, getIn } from './ui';
 import type { TabProps } from './ListingTab';
 
@@ -13,28 +19,28 @@ const rowAmount = (r: ComparisonRow) =>
   r.dealType === 'SALE' ? formatManwon(r.priceManwon) : r.dealType === 'JEONSE' ? `전세 ${formatManwon(r.depositManwon)}` : `보증금 ${formatManwon(r.depositManwon)} / 월 ${formatManwon(r.monthlyRentManwon)}`;
 
 const RowTable: React.FC<{ rows: ComparisonRow[]; kind: CompareKind }> = ({ rows, kind }) => (
-  <table>
-    <thead>
-      <tr>
-        <th>단지(소재지)</th><th>유형</th><th>전용</th><th>층</th><th>금액</th>
-        <th>{kind === 'ASKING' ? '확인일' : '계약일'}</th>{kind === 'REPORTED_TRANSACTION' ? <th>취소</th> : <th>영상 권한</th>}<th>출처</th>
-      </tr>
-    </thead>
-    <tbody>
+  <Table className="text-xs">
+    <TableHeader>
+      <TableRow>
+        <TableHead>단지(소재지)</TableHead><TableHead>유형</TableHead><TableHead>전용</TableHead><TableHead>층</TableHead><TableHead>금액</TableHead>
+        <TableHead>{kind === 'ASKING' ? '확인일' : '계약일'}</TableHead>{kind === 'REPORTED_TRANSACTION' ? <TableHead>취소</TableHead> : <TableHead>영상 권한</TableHead>}<TableHead>출처</TableHead>
+      </TableRow>
+    </TableHeader>
+    <TableBody>
       {rows.map((r) => (
-        <tr key={r.rowId}>
-          <td>{r.complex.name} <small>({r.complex.sigungu} {r.complex.legalDong} {r.complex.jibun})</small></td>
-          <td>{DEAL_LABEL[r.dealType]}</td>
-          <td>{formatArea(r.exclusiveAreaM2)}</td>
-          <td>{r.floor ?? '-'}</td>
-          <td>{rowAmount(r)}</td>
-          <td>{kind === 'ASKING' ? r.verifiedAt : r.contractDate}</td>
-          {kind === 'REPORTED_TRANSACTION' ? <td>{r.cancelled === 'NO' ? '아니오' : r.cancelled === 'YES' ? '취소' : '확인 불가'}</td> : <td>{r.usage.videoReuseAllowed ? '허용' : '미확인'}</td>}
-          <td>{r.source.name}</td>
-        </tr>
+        <TableRow key={r.rowId}>
+          <TableCell>{r.complex.name} <small>({r.complex.sigungu} {r.complex.legalDong} {r.complex.jibun})</small></TableCell>
+          <TableCell>{DEAL_LABEL[r.dealType]}</TableCell>
+          <TableCell>{formatArea(r.exclusiveAreaM2)}</TableCell>
+          <TableCell>{r.floor ?? '-'}</TableCell>
+          <TableCell>{rowAmount(r)}</TableCell>
+          <TableCell>{kind === 'ASKING' ? r.verifiedAt : r.contractDate}</TableCell>
+          {kind === 'REPORTED_TRANSACTION' ? <TableCell>{r.cancelled === 'NO' ? '아니오' : r.cancelled === 'YES' ? '취소' : '확인 불가'}</TableCell> : <TableCell>{r.usage.videoReuseAllowed ? '허용' : '미확인'}</TableCell>}
+          <TableCell>{r.source.name}</TableCell>
+        </TableRow>
       ))}
-    </tbody>
-  </table>
+    </TableBody>
+  </Table>
 );
 
 const Group: React.FC<{ title: string; g: GroupResult; kind: CompareKind }> = ({ title, g, kind }) => (
@@ -106,7 +112,7 @@ export const CompareTab: React.FC<TabProps> = ({ project: p, update }) => {
   const askingRank = results && tab === 'ASKING' ? rankSubjectAmongAsking(p.listing, results.ASKING) : null;
   return (
     <>
-      <div className="pinned">
+      <div className="my-4 rounded-lg bg-primary px-4 py-3 text-sm text-primary-foreground shadow-sm md:sticky md:top-[8.25rem] md:z-10">
         <strong>홍보 대상 매물</strong> {p.listing.location.complexName || '(단지명 없음)'} · {DEAL_LABEL[p.listing.dealType]} · 전용 {formatArea(p.listing.exclusiveAreaM2)} · {p.listing.floor.currentFloor ?? '-'}층 ·{' '}
         <strong>이 매물 호가 {subjectPriceText(p.listing)}</strong>
       </div>
@@ -122,10 +128,15 @@ export const CompareTab: React.FC<TabProps> = ({ project: p, update }) => {
         <div className="row">
           <Check label="인근 단지까지 범위 넓히기" checked={c.options.nearby.enabled} onChange={(v) => update('comparison.options.nearby.enabled', v)} />
           {c.options.nearby.enabled && (
-            <select value={c.options.nearby.scope} onChange={(e) => update('comparison.options.nearby.scope', e.target.value)}>
-              <option value="SAME_LEGAL_DONG">같은 법정동의 다른 단지</option>
-              <option value="LISTED_COMPLEXES">지정한 단지만</option>
-            </select>
+            <UiSelect value={c.options.nearby.scope} onValueChange={(v) => update('comparison.options.nearby.scope', v)}>
+              <SelectTrigger aria-label="인근 단지 범위" className="w-56">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="SAME_LEGAL_DONG">같은 법정동의 다른 단지</SelectItem>
+                <SelectItem value="LISTED_COMPLEXES">지정한 단지만</SelectItem>
+              </SelectContent>
+            </UiSelect>
           )}
         </div>
         {c.options.nearby.enabled && c.options.nearby.scope === 'LISTED_COMPLEXES' ? (
@@ -141,22 +152,24 @@ export const CompareTab: React.FC<TabProps> = ({ project: p, update }) => {
 
       <Section title="네이버 부동산 원문 열기" note={`사용자가 입력한 링크를 새 탭에서 여는 기능만 제공합니다. 앱·서버가 해당 URL 을 조회·파싱하거나 화면·사진·설명문을 복제하지 않습니다. 허용 도메인: ${ALLOWED_LINK_HOSTS.join(', ')} (HTTPS)`}>
         <div className="row">
-          <input style={{ flex: 1 }} placeholder="https://new.land.naver.com/..." value={c.naverUrl} onChange={(e) => update('comparison.naverUrl', e.target.value)} />
-          <button disabled={!link.ok} onClick={() => link.ok && window.open(link.url, '_blank', 'noopener,noreferrer')}>네이버 부동산 원문 열기</button>
+          <Input className="min-w-60 flex-1" aria-label="네이버 부동산 링크" placeholder="https://new.land.naver.com/..." value={c.naverUrl} onChange={(e) => update('comparison.naverUrl', e.target.value)} />
+          <Button variant="outline" disabled={!link.ok} onClick={() => link.ok && window.open(link.url, '_blank', 'noopener,noreferrer')}>네이버 부동산 원문 열기</Button>
         </div>
         {c.naverUrl && !link.ok ? <p className="warn-text">{link.reason}</p> : null}
       </Section>
 
-      <div className="tabs sub">
-        <button className={tab === 'ASKING' ? 'active' : ''} onClick={() => setTab('ASKING')}>현재 매물 호가</button>
-        <button className={tab === 'REPORTED_TRANSACTION' ? 'active' : ''} onClick={() => setTab('REPORTED_TRANSACTION')}>최근 신고 실거래</button>
-      </div>
+      <Tabs value={tab} onValueChange={(v) => setTab(v as CompareKind)} className="mt-6">
+        <TabsList aria-label="비교 자료 종류">
+          <TabsTrigger value="ASKING">현재 매물 호가</TabsTrigger>
+          <TabsTrigger value="REPORTED_TRANSACTION">최근 신고 실거래</TabsTrigger>
+        </TabsList>
+      </Tabs>
       <p className="note">두 자료는 서로 다른 성격이므로 합산·평균·순위에 섞지 않습니다.</p>
 
       {tab === 'ASKING' ? (
         <Section title="호가 가져오기 (자체·제휴 데이터, 앱에서 사용 권한이 확인된 자료만)" note="네이버 부동산 등 외부 사이트 자료를 크롤링·복사해 넣지 마세요. CSV 열: 행ID, 거래유형, 단지명, 시도, 시군구, 법정동, 지번, 전용면적, 층, 매매가(만원), 보증금(만원), 월차임(만원), 출처, 출처구분, 확인일, 앱조회허용, 영상재사용허용, 권한근거, 매물참조ID">
-          <input type="file" accept=".csv,text/csv" onChange={(e) => readFile(e.target.files?.[0], 'ASKING')} />
-          <details>
+          <Input type="file" accept=".csv,text/csv" aria-label="호가 CSV 파일" onChange={(e) => readFile(e.target.files?.[0], 'ASKING')} />
+          <details className="mt-3 rounded-md border p-3">
             <summary>수동 입력</summary>
             <div className="grid">
               <Text label="단지명" value={manual.name} onChange={(v) => setManual({ ...manual, name: v })} />
@@ -172,13 +185,13 @@ export const CompareTab: React.FC<TabProps> = ({ project: p, update }) => {
             <div className="row">
               <Check label="앱 조회 허용" checked={manual.app} onChange={(v) => setManual({ ...manual, app: v })} />
               <Check label="영상 재사용 허용" checked={manual.video} onChange={(v) => setManual({ ...manual, video: v })} />
-              <button onClick={addManual}>호가 행 추가</button>
+              <Button variant="outline" onClick={addManual}>호가 행 추가</Button>
             </div>
           </details>
         </Section>
       ) : (
         <Section title="신고 실거래 가져오기 (국토교통부 실거래가 공개시스템 CSV)" note="국토교통부 실거래가 공개시스템에서 내려받은 아파트 매매 또는 전월세 CSV 를 선택하세요. API 키는 필요하지 않습니다. 읽을 수 없는 행은 사유와 함께 표시되며 누락 값은 0원으로 바꾸지 않습니다.">
-          <input type="file" accept=".csv,text/csv" onChange={(e) => readFile(e.target.files?.[0], 'REPORTED_TRANSACTION')} />
+          <Input type="file" accept=".csv,text/csv" aria-label="실거래 CSV 파일" onChange={(e) => readFile(e.target.files?.[0], 'REPORTED_TRANSACTION')} />
         </Section>
       )}
 
@@ -189,14 +202,14 @@ export const CompareTab: React.FC<TabProps> = ({ project: p, update }) => {
             읽은 행 {pending.result.rows.length}건 · 읽을 수 없는 행 {pending.result.errors.length}건
           </p>
           {pending.result.errors.length ? (
-            <table>
-              <thead><tr><th>줄</th><th>사유</th><th>원본</th></tr></thead>
-              <tbody>{pending.result.errors.map((e) => <tr key={e.lineNumber}><td>{e.lineNumber}</td><td>{e.reason}</td><td><small>{e.raw}</small></td></tr>)}</tbody>
-            </table>
+            <Table className="text-xs">
+              <TableHeader><TableRow><TableHead>줄</TableHead><TableHead>사유</TableHead><TableHead>원본</TableHead></TableRow></TableHeader>
+              <TableBody>{pending.result.errors.map((e) => <TableRow key={e.lineNumber}><TableCell>{e.lineNumber}</TableCell><TableCell>{e.reason}</TableCell><TableCell><small>{e.raw}</small></TableCell></TableRow>)}</TableBody>
+            </Table>
           ) : null}
           <div className="row">
-            <button onClick={commit} disabled={!!pending.result.fileErrors.length || !pending.result.rows.length}>{pending.result.rows.length}건 가져오기</button>
-            <button onClick={() => setPending(null)}>취소</button>
+            <Button onClick={commit} disabled={!!pending.result.fileErrors.length || !pending.result.rows.length}>{pending.result.rows.length}건 가져오기</Button>
+            <Button variant="outline" onClick={() => setPending(null)}>취소</Button>
           </div>
         </Section>
       ) : null}
@@ -211,20 +224,22 @@ export const CompareTab: React.FC<TabProps> = ({ project: p, update }) => {
           {askingRank ? <p className="note">참고(앱 화면 전용, 영상·설명란에는 쓰지 않음): 호가 표본 {askingRank.of}건 중 이 매물은 금액 오름차순 {askingRank.rank}번째입니다. 우열을 뜻하지 않습니다.</p> : null}
           {res.notes.map((n) => <p key={n} className="note">{n}</p>)}
           {res.review.length ? (
-            <div className="issues warn">
-              <h4>검토 필요 {res.review.length}건 (자동 집계에서 제외됨)</h4>
-              <ul>{res.review.map((v) => <li key={v.row.rowId}>{v.row.complex.name} · {formatArea(v.row.exclusiveAreaM2)} · {v.row.floor ?? '-'}층 · {rowAmount(v.row)} — {REASON_LABEL[v.reason]}: {v.detail}</li>)}</ul>
-            </div>
+            <Alert variant="warning" className="my-3">
+              <AlertTitle>검토 필요 {res.review.length}건 (자동 집계에서 제외됨)</AlertTitle>
+              <AlertDescription>
+                <ul className="list-disc pl-4">{res.review.map((v) => <li key={v.row.rowId}>{v.row.complex.name} · {formatArea(v.row.exclusiveAreaM2)} · {v.row.floor ?? '-'}층 · {rowAmount(v.row)} — {REASON_LABEL[v.reason]}: {v.detail}</li>)}</ul>
+              </AlertDescription>
+            </Alert>
           ) : null}
-          <details>
+          <details className="my-3 rounded-md border p-3">
             <summary>제외된 행 {res.excluded.length}건</summary>
-            <table>
-              <thead><tr><th>단지</th><th>금액</th><th>사유</th></tr></thead>
-              <tbody>{res.excluded.map((v) => <tr key={v.row.rowId}><td>{v.row.complex.name}</td><td>{rowAmount(v.row)}</td><td>{REASON_LABEL[v.reason]} <small>{v.detail}</small></td></tr>)}</tbody>
-            </table>
+            <Table className="mt-2 text-xs">
+              <TableHeader><TableRow><TableHead>단지</TableHead><TableHead>금액</TableHead><TableHead>사유</TableHead></TableRow></TableHeader>
+              <TableBody>{res.excluded.map((v) => <TableRow key={v.row.rowId}><TableCell>{v.row.complex.name}</TableCell><TableCell>{rowAmount(v.row)}</TableCell><TableCell>{REASON_LABEL[v.reason]} <small>{v.detail}</small></TableCell></TableRow>)}</TableBody>
+            </Table>
           </details>
           {(tab === 'ASKING' ? c.askingRows : c.reportedRows).length ? (
-            <button className="danger" onClick={() => update(tab === 'ASKING' ? 'comparison.askingRows' : 'comparison.reportedRows', [])}>이 탭 자료 모두 삭제</button>
+            <Button variant="destructive" onClick={() => update(tab === 'ASKING' ? 'comparison.askingRows' : 'comparison.reportedRows', [])}>이 탭 자료 모두 삭제</Button>
           ) : null}
         </Section>
       )}

@@ -13,6 +13,7 @@ export { COMPOSITION_ID };
 const propsSchema = z.object({
   project: ProjectSchema,
   requestedMode: z.enum(['review', 'publish']),
+  mediaBase: z.string().optional(),
 });
 
 // Studio 기본 미리보기는 가상 샘플(테스트 데이터)이므로 항상 ‘테스트용 · 게시 금지’ 워터마크가 붙는다

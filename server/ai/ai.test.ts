@@ -7,7 +7,7 @@ import { CaptionError, type VisionCaptionProvider } from '../../src/lib/ai/types
 import { sampleProject } from '../../src/lib/samples';
 import type { Project } from '../../src/lib/schema';
 import { OpenAiProvider } from './openai';
-import { ProviderRegistry, createDefaultRegistry } from './registry';
+import { ProviderRegistry, buildRegistry } from './registry';
 import { AiService, sha256Hex, type AiServiceDeps } from './service';
 import { MemorySettingsStore, defaultSettings, type AiSettings } from './settings';
 
@@ -71,7 +71,7 @@ const code = async (p: Promise<unknown>) => {
 
 describe('설정', () => {
   it('기본값: 꺼짐, OpenAI, gpt-5.4-mini, 연결 테스트 전', () => {
-    const r = createDefaultRegistry();
+    const r = buildRegistry({ env: {} });
     expect(defaultSettings(r)).toMatchObject({ enabled: false, provider: 'openai', model: 'gpt-5.4-mini', consent: null, connection: { status: 'untested' } });
   });
 

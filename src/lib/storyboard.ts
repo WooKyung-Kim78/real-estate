@@ -1,6 +1,7 @@
 import type { ComparisonCard } from './compare/cards';
 import { DEAL_LABEL, formatArea } from './format';
 import { conditionRows, detailRows, officeRows, regionText, type FactRow } from './facts';
+import { motionSequence, type PhotoMotion } from './motion';
 import type { Photo, Project } from './schema';
 
 export const FPS = 30;
@@ -16,8 +17,8 @@ const OFFICE = 5 * FPS;
 const MAX_ROWS_PER_CARD = 5;
 
 export type Scene =
-  | { type: 'intro'; photo: Photo; headline: string; subline: string }
-  | { type: 'photo'; photo: Photo; index: number; total: number }
+  | { type: 'intro'; photo: Photo; headline: string; subline: string; motion: PhotoMotion }
+  | { type: 'photo'; photo: Photo; index: number; total: number; motion: PhotoMotion }
   | { type: 'conditions'; rows: FactRow[]; part: number; parts: number }
   | { type: 'details'; rows: FactRow[]; part: number; parts: number }
   | { type: 'compare'; card: ComparisonCard }
@@ -48,6 +49,8 @@ export function buildStoryboard(project: Project, cards: ComparisonCard[]): Stor
   const photos = project.photos.filter((p) => p.useInVideo).sort((a, b) => a.order - b.order);
   const l = project.listing;
   const scenes: { scene: Scene; duration: number; kind: 'fixed' | 'photo' }[] = [];
+  // 사진마다 랜덤(고정 시드) 모션. 같은 사진 구성이면 항상 같은 결과라 미리보기와 렌더가 일치한다
+  const motions = motionSequence(photos.map((p) => p.photoId));
 
   if (photos.length) {
     scenes.push({
@@ -58,11 +61,12 @@ export function buildStoryboard(project: Project, cards: ComparisonCard[]): Stor
         photo: photos[0],
         headline: regionText(l) || '소재지 확인 불가',
         subline: `${DEAL_LABEL[l.dealType]} · 전용 ${formatArea(l.exclusiveAreaM2)}`,
+        motion: motions[0],
       },
     });
   }
   const body = photos.length > 1 ? photos.slice(1) : [];
-  body.forEach((photo, i) => scenes.push({ kind: 'photo', duration: 0, scene: { type: 'photo', photo, index: i + 1, total: body.length } }));
+  body.forEach((photo, i) => scenes.push({ kind: 'photo', duration: 0, scene: { type: 'photo', photo, index: i + 1, total: body.length, motion: motions[i + 1] } }));
 
   const cond = chunk(conditionRows(l), MAX_ROWS_PER_CARD);
   cond.forEach((rows, i) => scenes.push({ kind: 'fixed', duration: INFO, scene: { type: 'conditions', rows, part: i + 1, parts: cond.length } }));

@@ -1,8 +1,11 @@
 import path from 'node:path';
 import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { bundle } from '@remotion/bundler';
 import { renderMedia, selectComposition } from '@remotion/renderer';
 import { planRender, ExportBlockedError, type ExportMode, type RenderPlan } from '../lib/exportGuard';
+import { USER_MEDIA_FILE_RE } from '../lib/media';
 import type { Project } from '../lib/schema';
 import { COMPOSITION_ID } from '../remotion/constants';
 
@@ -40,30 +43,53 @@ export function findBrowserExecutable(): string | null {
   return candidates.find((c): c is string => !!c && fs.existsSync(c)) ?? null;
 }
 
+/**
+ * 사용자가 올린 사진(user-media/…)을 렌더 중에만 제공하는 임시 로컬 서버. 127.0.0.1 의 임의 포트에서
+ * 허용된 파일명(해시.jpg/png)만 읽기 전용으로 내보내고, 렌더가 끝나면 닫는다. 공개 폴더에 사진을 복사하지 않는다.
+ */
+export async function startMediaServer(dir: string): Promise<{ baseUrl: string; close: () => Promise<void> }> {
+  const server = http.createServer((req, res) => {
+    const name = decodeURIComponent((req.url ?? '').split('?')[0].replace(/^\/+/, ''));
+    if (!USER_MEDIA_FILE_RE.test(name)) return void res.writeHead(404).end();
+    const file = path.join(dir, name);
+    if (!fs.existsSync(file)) return void res.writeHead(404).end();
+    res.writeHead(200, { 'content-type': /\.png$/i.test(name) ? 'image/png' : 'image/jpeg', 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
+    fs.createReadStream(file).pipe(res);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as AddressInfo).port;
+  return { baseUrl: `http://127.0.0.1:${port}`, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+}
+
 export async function renderProject(
   project: Project,
   mode: ExportMode,
   outFile: string,
-  opts: { root?: string; onProgress?: (p: number) => void; now?: Date } = {},
+  opts: { root?: string; onProgress?: (p: number) => void; now?: Date; mediaDir?: string } = {},
 ): Promise<RenderOutput> {
   const plan = planRender(project, mode, { now: opts.now ?? new Date() });
   if (!plan.allowed) throw new ExportBlockedError(plan);
   fs.mkdirSync(path.dirname(outFile), { recursive: true });
   const serveUrl = await getBundle(opts.root);
-  const inputProps = { project, requestedMode: mode };
-  const browserExecutable = findBrowserExecutable();
-  const composition = await selectComposition({ serveUrl, id: COMPOSITION_ID, inputProps, browserExecutable });
-  await renderMedia({
-    composition,
-    serveUrl,
-    browserExecutable,
-    codec: 'h264',
-    outputLocation: outFile,
-    inputProps,
-    muted: true,
-    pixelFormat: 'yuv420p',
-    crf: 20,
-    onProgress: ({ progress }) => opts.onProgress?.(progress),
-  });
+  const media = opts.mediaDir ? await startMediaServer(opts.mediaDir) : undefined;
+  try {
+    const inputProps = { project, requestedMode: mode, ...(media ? { mediaBase: media.baseUrl } : {}) };
+    const browserExecutable = findBrowserExecutable();
+    const composition = await selectComposition({ serveUrl, id: COMPOSITION_ID, inputProps, browserExecutable });
+    await renderMedia({
+      composition,
+      serveUrl,
+      browserExecutable,
+      codec: 'h264',
+      outputLocation: outFile,
+      inputProps,
+      muted: true,
+      pixelFormat: 'yuv420p',
+      crf: 20,
+      onProgress: ({ progress }) => opts.onProgress?.(progress),
+    });
+  } finally {
+    await media?.close();
+  }
   return { plan, file: outFile };
 }

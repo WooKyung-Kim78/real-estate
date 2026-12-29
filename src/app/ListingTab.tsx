@@ -1,6 +1,7 @@
 import React from 'react';
 import { DEAL_LABEL } from '../lib/format';
 import type { Project } from '../lib/schema';
+import { Textarea } from './components/ui/textarea';
 import { Check, Num, Section, Select, Text, getIn, setIn } from './ui';
 
 export interface TabProps {
@@ -107,8 +108,9 @@ export const ListingTab: React.FC<TabProps> = ({ project: p, update }) => {
           <>
             <div className="row">{c('정액 관리비(체크 해제 시 월평균액)', 'listing.maintenanceFee.isFixed')}</div>
             <p className="note">월 10만 원 이상 정액 관리비는 비목별 금액이 필요합니다. 한 줄에 “비목,금액” 형식으로 입력하세요.</p>
-            <textarea
+            <Textarea
               rows={5}
+              aria-label="관리비 비목별 금액"
               value={mf.items.map((i) => `${i.name},${i.amountKrw}`).join('\n')}
               onChange={(e) =>
                 update(
@@ -133,7 +135,7 @@ export const ListingTab: React.FC<TabProps> = ({ project: p, update }) => {
       </Section>
 
       <Section title="자막 문구 (선택)" note="우위·확정 표현(최저가·시세보다 저렴·급매 등), 중개보조원 표시, 확인되지 않은 즉시입주·도보시간·옵션 문구는 검증에서 차단됩니다. 한 줄에 하나.">
-        <textarea rows={3} value={l.highlights.join('\n')} onChange={(e) => update('listing.highlights', e.target.value.split('\n').filter(Boolean))} />
+        <Textarea rows={3} aria-label="자막 문구" value={l.highlights.join('\n')} onChange={(e) => update('listing.highlights', e.target.value.split('\n').filter(Boolean))} />
       </Section>
 
       <Section title="중개사무소 프로필 (매물 데이터와 분리)" note="개업공인중개사 성명만 기록합니다. 중개보조원 정보는 입력·표시하지 않습니다.">
