@@ -6,3 +6,5 @@ data/
 public/local-media/
 *.local.json
 .env
+.env.*
+!.env.example

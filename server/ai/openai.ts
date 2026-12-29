@@ -1,5 +1,6 @@
 import { CAPTION_INSTRUCTIONS, CAPTION_JSON_SCHEMA } from '../../src/lib/ai/instructions';
 import { CaptionError, type VisionCaptionInput, type VisionCaptionProvider } from '../../src/lib/ai/types';
+import { toNetworkError } from './network';
 
 /**
  * OpenAI Responses API 공급자.
@@ -64,6 +65,16 @@ export class OpenAiProvider implements VisionCaptionProvider {
   readonly id = 'openai';
   readonly label = 'OpenAI';
   readonly defaultModel = OPENAI_DEFAULT_MODEL;
+  readonly keyEnvName = 'OPENAI_API_KEY';
+  readonly dataNotice = '응답을 저장하지 않도록(store:false) 요청하지만, 공급자의 오남용 감시용 로그가 기본 최대 30일 보관될 수 있습니다. API 로 보낸 내용은 기본적으로 모델 학습에 쓰이지 않습니다.';
+
+  destination(): string {
+    try {
+      return new URL(this.url).host;
+    } catch {
+      return this.url;
+    }
+  }
 
   constructor(
     private readonly fetchImpl: FetchLike = (url, init) => fetch(url, init),
@@ -90,7 +101,7 @@ export class OpenAiProvider implements VisionCaptionProvider {
         });
       } catch (e) {
         if (controller.signal.aborted || (e as Error)?.name === 'AbortError') throw new CaptionError('TIMEOUT');
-        throw new CaptionError('NETWORK', (e as { code?: string })?.code);
+        throw toNetworkError(e);
       }
       const body: unknown = await res.json().catch(() => null);
       if (!res.ok) throw classifyOpenAiFailure(res.status, body);

@@ -16,7 +16,7 @@ http
     req.on('data', (c) => chunks.push(c));
     req.on('end', () => {
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
-      const hasImage = JSON.stringify(body).includes('input_image');
+      const hasImage = /input_image|image_url/.test(JSON.stringify(body));
       console.log(`[mock-openai] model=${body.model} store=${body.store} image=${hasImage} tools=${'tools' in body}`);
       const send = (status: number, payload: unknown) => {
         res.writeHead(status, { 'content-type': 'application/json' });
@@ -25,7 +25,9 @@ http
       if (MODE === 'auth') return send(401, { error: { code: 'invalid_api_key', message: 'bad key' } });
       if (MODE === 'rate') return send(429, { error: { code: 'rate_limit_exceeded', message: 'slow down' } });
       if (MODE === 'model') return send(404, { error: { code: 'model_not_found', message: 'no such model' } });
-      const reply = (text: string) => send(200, { status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text }] }] });
+      const isChat = (req.url ?? '').includes('/chat/completions');
+      const reply = (text: string) =>
+        send(200, isChat ? { choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: text } }] } : { status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text }] }] });
       if (MODE === 'badjson') return reply('JSON 이 아닌 응답');
       const respond = () => reply(JSON.stringify({ caption: `모의 자막 ${++n}번 사진`, description: '로컬 모의 서버가 만든 설명입니다.', needsReview: n % 3 === 0, reviewReason: n % 3 === 0 ? '모의 검토 사유' : null }));
       if (MODE === 'slow') setTimeout(respond, 1500);

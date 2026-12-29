@@ -101,7 +101,7 @@ describe('설정', () => {
 
   it('공급자가 바뀌면 외부 전송 확인이 초기화되어 다시 확인받는다', async () => {
     const { svc, registry } = await setup();
-    const fake: VisionCaptionProvider = { id: 'fake', label: 'Fake', defaultModel: 'f-1', isKeyConfigured: () => true, generate: async () => ({ rawText: '{}' }) };
+    const fake: VisionCaptionProvider = { id: 'fake', label: 'Fake', defaultModel: 'f-1', keyEnvName: 'FAKE_KEY', dataNotice: 'n', destination: () => 'fake.example', isKeyConfigured: () => true, generate: async () => ({ rawText: '{}' }) };
     registry.register(fake);
     expect(svc.publicSettings().consentAcknowledged).toBe(true);
     const sw = svc.updateSettings({ provider: 'fake' });

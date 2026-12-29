@@ -10,8 +10,8 @@
         "studio": "remotion studio src/remotion/index.ts",
         "render": "tsx scripts/render.ts",
         "import:molit": "tsx scripts/import-molit.ts",
-        "mock:openai":  "tsx scripts/mock-openai.ts",
-        "server": "tsx server/index.ts",
+        "mock:openai": "tsx scripts/mock-openai.ts",
+        "server": "node --use-system-ca --env-file-if-exists=.env --import tsx server/index.ts",
         "app": "vite",
         "dev": "concurrently -k -n api,ui \"npm:server\" \"npm:app\"",
         "build": "vite build"
@@ -21,10 +21,13 @@
         "@remotion/cli": "^4.0.552",
         "@remotion/player": "^4.0.552",
         "@remotion/renderer": "^4.0.552",
+        "pac-resolver": "^9.0.4",
+        "quickjs-wasi": "^3.11.1",
         "react": "^18.3.1",
         "react-dom": "^18.3.1",
         "remotion": "^4.0.552",
         "sharp": "^0.35.6",
+        "undici": "^7.30.5",
         "zod": "^3.25.76"
     },
     "devDependencies": {

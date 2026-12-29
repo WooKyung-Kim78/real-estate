@@ -27,7 +27,7 @@ export const PhotosTab: React.FC<TabProps & { projectId: string; setMsg: (m: str
   const [runs, setRuns] = useState<Record<string, Run>>({});
   const [editing, setEditing] = useState<Record<string, boolean>>({});
   const [reviewed, setReviewed] = useState<Record<string, boolean>>({});
-  const [consent, setConsent] = useState<{ label: string; resolve: (ok: boolean) => void } | null>(null);
+  const [consent, setConsent] = useState<{ label: string; destination: string; notice: string; resolve: (ok: boolean) => void } | null>(null);
   const [batch, setBatch] = useState<BatchItem[]>([]);
   const photos = [...project.photos].sort((a, b) => a.order - b.order);
 
@@ -121,10 +121,13 @@ export const PhotosTab: React.FC<TabProps & { projectId: string; setMsg: (m: str
       return false;
     }
     if (!s.enabled) return setMsg(ERROR_MESSAGE.AI_DISABLED), false;
-    if (!s.keyConfigured) return setMsg(ERROR_MESSAGE.NO_KEY), false;
+    if (!s.keyConfigured) {
+      const env = s.providers.find((p) => p.id === s.provider)?.keyEnvName ?? '선택한 공급자의 키 환경 변수';
+      return setMsg(`API 키가 설정되지 않았습니다. 백엔드 환경 변수 ${env} 를 설정한 뒤 서버를 다시 시작하세요. 수동 편집은 계속할 수 있습니다.`), false;
+    }
     if (!s.consentAcknowledged) {
-      const label = s.providers.find((p) => p.id === s.provider)?.label ?? s.provider;
-      const ok = await new Promise<boolean>((resolve) => setConsent({ label, resolve }));
+      const cur = s.providers.find((p) => p.id === s.provider);
+      const ok = await new Promise<boolean>((resolve) => setConsent({ label: cur?.label ?? s.provider, destination: cur?.destination ?? '', notice: cur?.dataNotice ?? '', resolve }));
       setConsent(null);
       if (!ok) return false;
       setAi(await api.acknowledgeAiConsent(s.provider));
@@ -214,10 +217,11 @@ export const PhotosTab: React.FC<TabProps & { projectId: string; setMsg: (m: str
           <div className="modal">
             <h3>사진을 외부 AI 공급자({consent.label})로 전송합니다</h3>
             <ul>
+              <li>전송처: <code>{consent.destination}</code></li>
               <li>전송 대상: 개인정보 검토가 끝나고 <strong>외부 전송을 허용한 사진</strong>만, 한 번에 1장씩.</li>
               <li>전송 내용: 메타데이터(EXIF 위치정보 등)를 제거하고 크기를 줄인 <strong>사본</strong>과, 사용자가 고른 공간 라벨(예: 거실). 원본 파일은 변경하지 않습니다.</li>
-              <li>전송하지 않는 것: 상세 주소, 연락처, 매물 전체 데이터, 비교 매물 데이터.</li>
-              <li>요청은 저장하지 않도록(store:false) 설정되고 웹 검색·도구는 사용하지 않습니다. 단, 공급자의 서버로 사진이 전달된다는 점은 변하지 않습니다.</li>
+              <li>전송하지 않는 것: 상세 주소, 연락처, 매물 전체 데이터, 비교 매물 데이터. 웹 검색·도구는 사용하지 않습니다.</li>
+              <li><strong>데이터 취급:</strong> {consent.notice}</li>
               <li>미리보기와 MP4 렌더 과정에서는 AI 를 호출하지 않습니다.</li>
             </ul>
             <p className="note">얼굴·우편물·차량번호·도어락 정보가 보이는 사진은 가린 사본을 사용하세요. 공급자를 바꾸면 다시 확인합니다.</p>

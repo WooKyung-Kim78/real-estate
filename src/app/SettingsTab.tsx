@@ -3,10 +3,10 @@ import { api, ApiError, type PublicAiSettings } from './api';
 import { Check, Section } from './ui';
 
 const ERROR_HELP: Record<string, string> = {
-  AUTH: '인증 실패: OPENAI_API_KEY 값이 올바른지 확인하세요.',
+  AUTH: '인증 실패: API 키 값이 올바른지 확인하세요.',
   MODEL: '모델 오류: 모델 ID 를 확인하세요.',
   RATE_LIMIT: '사용량 제한: 잠시 후 다시 시도하거나 결제·사용량 한도를 확인하세요.',
-  NETWORK: '네트워크 오류: 인터넷·프록시·방화벽을 확인하세요.',
+  NETWORK: '네트워크 오류: 인터넷·방화벽을 확인하세요. 사내망이면 AI_PAC_URL(PAC 주소) 또는 AI_PROXY_URL 을 설정하고, 사내 인증서 오류(SELF_SIGNED_CERT_IN_CHAIN 등)이면 NODE_OPTIONS=--use-system-ca 를 설정한 뒤 서버를 다시 시작하세요.',
   TIMEOUT: '시간 초과: 잠시 후 다시 시도하세요.',
 };
 
@@ -49,6 +49,8 @@ export const SettingsTab: React.FC = () => {
 
   if (!s) return <p className="note">{msg || '불러오는 중…'}</p>;
   const c = s.connection;
+  const cur = s.providers.find((p) => p.id === s.provider);
+  const keyEnv = cur?.keyEnvName ?? 'OPENAI_API_KEY';
   return (
     <Section title="AI 사진 설명" note="사진별 영상 자막 초안을 AI가 작성합니다. 기본값은 꺼짐이며, 켜더라도 개인정보 검토를 마치고 외부 전송을 허용한 사진만 처리한 사본으로 전송됩니다. 미리보기와 MP4 렌더 과정에서는 AI 를 호출하지 않습니다.">
       <div className="row">
@@ -80,17 +82,27 @@ export const SettingsTab: React.FC = () => {
         상태: <span className={`badge ${s.keyConfigured ? 'ok' : ''}`}>{s.keyConfigured ? '설정됨' : '미설정'}</span>
       </p>
       <p className="note">
-        키는 이 PC 의 로컬 백엔드 환경 변수 <code>OPENAI_API_KEY</code> 에서만 읽습니다. 화면·브라우저·프로젝트 JSON·로그에는 저장되거나 표시되지 않고, 키를 읽어 오는 API 도 없습니다.
-        PowerShell 에서 <code>$env:OPENAI_API_KEY = "..."</code> 로 설정한 뒤 같은 창에서 <code>npm run dev</code> 로 서버를 다시 시작하세요.
+        키는 이 PC 의 로컬 백엔드 환경 변수 <code>{keyEnv}</code> 에서만 읽습니다. 화면·브라우저·프로젝트 JSON·로그에는 저장되거나 표시되지 않고, 키를 읽어 오는 API 도 없습니다.
+        PowerShell 에서 <code>$env:{keyEnv} = "..."</code> 로 설정한 뒤 같은 창에서 <code>npm run dev</code> 로 서버를 다시 시작하세요.
       </p>
+      {cur ? (
+        <p className="note">
+          전송처: <code>{cur.destination}</code> · 네트워크 경로: <strong>{{ direct: '직접 연결', proxy: '고정 프록시(AI_PROXY_URL)', pac: 'PAC 프록시(AI_PAC_URL)' }[s.network]}</strong> · {cur.dataNotice}
+        </p>
+      ) : null}
 
       <h4>연결 테스트</h4>
       <p className="note">매물 사진이 아닌 개인정보 없는 테스트 이미지 1장(도형)으로 인증, 이미지 입력, 구조화된 응답까지 확인합니다.</p>
       <div className="row">
         <button disabled={busy || !s.enabled || !s.keyConfigured} onClick={test}>{busy ? '테스트 중…' : '연결 테스트'}</button>
         {!s.enabled ? <span className="note">AI 사용을 켜야 테스트할 수 있습니다.</span> : null}
-        {s.enabled && !s.keyConfigured ? <span className="warn-text">API 키가 설정되지 않았습니다.</span> : null}
+        {s.enabled && !s.keyConfigured ? <span className="warn-text">선택한 공급자({cur?.label})의 API 키({keyEnv})가 설정되지 않았습니다.</span> : null}
       </div>
+      {!s.keyConfigured && s.providers.some((p) => p.id !== s.provider && p.keyConfigured) ? (
+        <p className="warn-text">
+          다른 공급자({s.providers.filter((p) => p.id !== s.provider && p.keyConfigured).map((p) => p.label).join(', ')})의 키는 설정되어 있습니다. 위의 ‘AI 공급자’ 목록에서 선택하세요.
+        </p>
+      ) : null}
       {c.status === 'untested' ? <p className="note">연결 테스트 전입니다.</p> : null}
       {c.status === 'ok' ? <p className="ok-text">연결 성공 ({c.provider} · {c.model} · {c.testedAt})</p> : null}
       {c.status === 'failed' ? (

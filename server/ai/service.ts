@@ -29,10 +29,12 @@ export interface PublicAiSettings {
   provider: string;
   model: string;
   /** 선택 가능한 공급자(구현·등록된 것만) */
-  providers: { id: string; label: string; defaultModel: string }[];
+  providers: { id: string; label: string; defaultModel: string; keyEnvName: string; destination: string; dataNotice: string; keyConfigured: boolean }[];
   /** ‘설정됨/미설정’ 여부만. 키 원문은 어디에도 없다. */
   keyConfigured: boolean;
   consentAcknowledged: boolean;
+  /** 공급자 호출 경로: direct | proxy | pac (프록시 주소 자체는 노출하지 않는다) */
+  network: 'direct' | 'proxy' | 'pac';
   connection: ConnectionState;
 }
 
@@ -73,9 +75,10 @@ export class AiService {
       enabled: s.enabled,
       provider: s.provider,
       model: s.model,
-      providers: this.d.registry.selectable().map((x) => ({ id: x.id, label: x.label, defaultModel: x.defaultModel })),
+      providers: this.d.registry.selectable().map((x) => ({ id: x.id, label: x.label, defaultModel: x.defaultModel, keyEnvName: x.keyEnvName, destination: x.destination(), dataNotice: x.dataNotice, keyConfigured: x.isKeyConfigured(this.d.env) })),
       keyConfigured: !!p?.isKeyConfigured(this.d.env),
       consentAcknowledged: s.consent?.provider === s.provider,
+      network: this.d.registry.networkMode,
       connection: s.connection,
     };
   }
@@ -96,7 +99,7 @@ export class AiService {
     if (!s.enabled) throw new CaptionError('AI_DISABLED');
     const provider = this.d.registry.get(s.provider);
     if (!provider) throw new CaptionError('PROVIDER_UNAVAILABLE');
-    if (!provider.isKeyConfigured(this.d.env)) throw new CaptionError('NO_KEY');
+    if (!provider.isKeyConfigured(this.d.env)) throw new CaptionError('NO_KEY', undefined, `API 키가 설정되지 않았습니다. 백엔드 환경 변수 ${provider.keyEnvName} 를 설정한 뒤 서버를 다시 시작하세요.`);
     return provider;
   }
 
