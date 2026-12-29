@@ -1,0 +1,8 @@
+node_modules/
+dist/
+out/
+# 실제 매물 자료·사진은 커밋하지 않는다 (개발용 가상 데이터는 samples/, public/sample-media/)
+data/
+public/local-media/
+*.local.json
+.env

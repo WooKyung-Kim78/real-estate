@@ -1,0 +1,101 @@
+import type { ComparisonCard } from './compare/cards';
+import { DEAL_LABEL, formatArea } from './format';
+import { conditionRows, detailRows, officeRows, regionText, type FactRow } from './facts';
+import type { Photo, Project } from './schema';
+
+export const FPS = 30;
+export const WIDTH = 1080;
+export const HEIGHT = 1920;
+const TARGET = 50 * FPS;
+const MIN_TOTAL = 45 * FPS;
+const MAX_TOTAL = 55 * FPS;
+const INTRO = 3 * FPS;
+const INFO = 5 * FPS;
+const COMPARE = 7 * FPS;
+const OFFICE = 5 * FPS;
+const MAX_ROWS_PER_CARD = 5;
+
+export type Scene =
+  | { type: 'intro'; photo: Photo; headline: string; subline: string }
+  | { type: 'photo'; photo: Photo; index: number; total: number }
+  | { type: 'conditions'; rows: FactRow[]; part: number; parts: number }
+  | { type: 'details'; rows: FactRow[]; part: number; parts: number }
+  | { type: 'compare'; card: ComparisonCard }
+  | { type: 'office'; rows: FactRow[] };
+
+export type TimedScene = Scene & { from: number; duration: number };
+
+export interface Storyboard {
+  scenes: TimedScene[];
+  totalFrames: number;
+  seconds: number;
+  warnings: string[];
+}
+
+function chunk<T>(rows: T[], n: number): T[][] {
+  const parts = Math.max(1, Math.ceil(rows.length / n));
+  const size = Math.ceil(rows.length / parts);
+  return Array.from({ length: parts }, (_, i) => rows.slice(i * size, (i + 1) * size));
+}
+
+/**
+ * 영상 구성: 인트로 3초(대표 실사진) → 사용자 지정 순서의 실내 사진 → 거래조건 → 매물 상세
+ * → 비교 카드(승인된 카드만, 카드당 7초) → 중개사무소·문의.
+ * 정보가 많으면 글씨를 줄이지 않고 카드를 나누거나 길이를 늘린다.
+ */
+export function buildStoryboard(project: Project, cards: ComparisonCard[]): Storyboard {
+  const warnings: string[] = [];
+  const photos = project.photos.filter((p) => p.useInVideo).sort((a, b) => a.order - b.order);
+  const l = project.listing;
+  const scenes: { scene: Scene; duration: number; kind: 'fixed' | 'photo' }[] = [];
+
+  if (photos.length) {
+    scenes.push({
+      kind: 'fixed',
+      duration: INTRO,
+      scene: {
+        type: 'intro',
+        photo: photos[0],
+        headline: regionText(l) || '소재지 확인 불가',
+        subline: `${DEAL_LABEL[l.dealType]} · 전용 ${formatArea(l.exclusiveAreaM2)}`,
+      },
+    });
+  }
+  const body = photos.length > 1 ? photos.slice(1) : [];
+  body.forEach((photo, i) => scenes.push({ kind: 'photo', duration: 0, scene: { type: 'photo', photo, index: i + 1, total: body.length } }));
+
+  const cond = chunk(conditionRows(l), MAX_ROWS_PER_CARD);
+  cond.forEach((rows, i) => scenes.push({ kind: 'fixed', duration: INFO, scene: { type: 'conditions', rows, part: i + 1, parts: cond.length } }));
+  const det = chunk(detailRows(l), MAX_ROWS_PER_CARD);
+  det.forEach((rows, i) => scenes.push({ kind: 'fixed', duration: INFO, scene: { type: 'details', rows, part: i + 1, parts: det.length } }));
+  for (const card of cards) scenes.push({ kind: 'fixed', duration: COMPARE, scene: { type: 'compare', card } });
+  scenes.push({ kind: 'fixed', duration: OFFICE, scene: { type: 'office', rows: officeRows(project) } });
+
+  const fixedTotal = () => scenes.filter((s) => s.kind === 'fixed').reduce((a, s) => a + s.duration, 0);
+  const photoScenes = scenes.filter((s) => s.kind === 'photo');
+  if (photoScenes.length) {
+    const fit = (min: number, max: number) => Math.max(min, Math.min(max, Math.floor((TARGET - fixedTotal()) / photoScenes.length)));
+    let per = fit(2.5 * FPS, 7 * FPS);
+    if (fixedTotal() + per * photoScenes.length > MAX_TOTAL) per = fit(2 * FPS, 7 * FPS);
+    if (fixedTotal() + per * photoScenes.length < MIN_TOTAL) per = fit(2.5 * FPS, 9 * FPS) || per;
+    photoScenes.forEach((s) => (s.duration = per));
+  }
+  // 아직 짧으면 정보 카드를 늘려 읽을 시간을 확보
+  let total = scenes.reduce((a, s) => a + s.duration, 0);
+  if (total < MIN_TOTAL) {
+    const stretch = scenes.filter((s) => s.kind === 'fixed' && s.scene.type !== 'intro');
+    const each = Math.min(3 * FPS, Math.ceil((MIN_TOTAL - total) / Math.max(1, stretch.length)));
+    stretch.forEach((s) => (s.duration += each));
+    total = scenes.reduce((a, s) => a + s.duration, 0);
+  }
+  if (total < MIN_TOTAL) warnings.push(`영상 길이가 ${(total / FPS).toFixed(1)}초로 권장 범위(45~55초)보다 짧습니다. 사진을 더 추가하세요.`);
+  if (total > MAX_TOTAL) warnings.push(`영상 길이가 ${(total / FPS).toFixed(1)}초로 권장 범위(45~55초)보다 깁니다. 사진 수나 비교 카드를 줄이세요.`);
+
+  let from = 0;
+  const timed: TimedScene[] = scenes.map((s) => {
+    const t = { ...s.scene, from, duration: s.duration } as TimedScene;
+    from += s.duration;
+    return t;
+  });
+  return { scenes: timed, totalFrames: from, seconds: from / FPS, warnings };
+}

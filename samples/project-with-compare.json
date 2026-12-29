@@ -1,0 +1,751 @@
+{
+  "schemaVersion": 1,
+  "listing": {
+    "listingId": "sample-sale-001",
+    "isTestData": true,
+    "propertyType": "APARTMENT",
+    "dealType": "SALE",
+    "engagement": "BROKER_COMMISSION",
+    "brokerageRequest": {
+      "confirmed": true,
+      "requestedAt": "2026-12-20",
+      "evidenceNote": "가상 중개의뢰 확인"
+    },
+    "status": "AVAILABLE",
+    "statusCheckedAt": "2026-12-29",
+    "location": {
+      "sido": "서울특별시",
+      "sigungu": "마포구",
+      "legalDong": "상암동",
+      "jibun": "123-4",
+      "complexName": "가상한빛아파트",
+      "buildingDong": "101동",
+      "exception": {
+        "applied": false,
+        "reason": ""
+      }
+    },
+    "exclusiveAreaM2": 84.97,
+    "salePriceManwon": 125000,
+    "floor": {
+      "currentFloor": 12,
+      "totalFloors": 25,
+      "exception": {
+        "applied": false,
+        "reason": ""
+      }
+    },
+    "moveIn": {
+      "type": "DATE",
+      "date": "2027-02-15",
+      "immediateConfirmed": false
+    },
+    "rooms": 3,
+    "bathrooms": 2,
+    "useApprovalDate": "2009-06-12",
+    "parking": {
+      "status": "AVAILABLE",
+      "spaces": 1,
+      "note": ""
+    },
+    "maintenanceFee": {
+      "status": "CONFIRMED",
+      "monthlyKrw": 150000,
+      "isFixed": true,
+      "items": [
+        {
+          "name": "일반관리비",
+          "amountKrw": 60000
+        },
+        {
+          "name": "전기",
+          "amountKrw": 20000
+        },
+        {
+          "name": "수도",
+          "amountKrw": 10000
+        },
+        {
+          "name": "난방",
+          "amountKrw": 40000
+        },
+        {
+          "name": "기타관리비",
+          "amountKrw": 20000
+        }
+      ],
+      "itemsUnverifiable": {
+        "applied": false,
+        "reason": ""
+      },
+      "includedItemsNote": ""
+    },
+    "direction": {
+      "value": "남",
+      "basis": "거실 기준"
+    },
+    "buildingRegistry": {
+      "violationBuilding": "NO",
+      "unregistered": "NO"
+    },
+    "highlights": [],
+    "verifiedClaims": []
+  },
+  "office": {
+    "name": "가상 한빛공인중개사사무소",
+    "address": "서울특별시 마포구 가상로 1, 101호",
+    "phone": "02-000-0000",
+    "phoneReported": true,
+    "registrationNumber": "11000-2026-00001",
+    "brokerName": "김가상"
+  },
+  "photos": [
+    {
+      "photoId": "p1",
+      "src": "sample-media/room-1.png",
+      "spaceLabel": "거실",
+      "order": 1,
+      "useInVideo": true,
+      "isActualPhotoOfListing": true,
+      "generativeEdited": false,
+      "rights": {
+        "status": "CONFIRMED",
+        "basis": "자체 생성 테스트 이미지"
+      },
+      "privacy": {
+        "status": "CLEARED",
+        "checked": {
+          "faces": true,
+          "mail": true,
+          "vehiclePlate": true,
+          "doorLock": true
+        },
+        "reviewedBy": "테스트"
+      },
+      "caption": ""
+    },
+    {
+      "photoId": "p2",
+      "src": "sample-media/room-2.png",
+      "spaceLabel": "주방",
+      "order": 2,
+      "useInVideo": true,
+      "isActualPhotoOfListing": true,
+      "generativeEdited": false,
+      "rights": {
+        "status": "CONFIRMED",
+        "basis": "자체 생성 테스트 이미지"
+      },
+      "privacy": {
+        "status": "CLEARED",
+        "checked": {
+          "faces": true,
+          "mail": true,
+          "vehiclePlate": true,
+          "doorLock": true
+        },
+        "reviewedBy": "테스트"
+      },
+      "caption": ""
+    },
+    {
+      "photoId": "p3",
+      "src": "sample-media/room-3.png",
+      "spaceLabel": "침실",
+      "order": 3,
+      "useInVideo": true,
+      "isActualPhotoOfListing": true,
+      "generativeEdited": false,
+      "rights": {
+        "status": "CONFIRMED",
+        "basis": "자체 생성 테스트 이미지"
+      },
+      "privacy": {
+        "status": "CLEARED",
+        "checked": {
+          "faces": true,
+          "mail": true,
+          "vehiclePlate": true,
+          "doorLock": true
+        },
+        "reviewedBy": "테스트"
+      },
+      "caption": ""
+    },
+    {
+      "photoId": "p4",
+      "src": "sample-media/room-4.png",
+      "spaceLabel": "욕실",
+      "order": 4,
+      "useInVideo": true,
+      "isActualPhotoOfListing": true,
+      "generativeEdited": false,
+      "rights": {
+        "status": "CONFIRMED",
+        "basis": "자체 생성 테스트 이미지"
+      },
+      "privacy": {
+        "status": "CLEARED",
+        "checked": {
+          "faces": true,
+          "mail": true,
+          "vehiclePlate": true,
+          "doorLock": true
+        },
+        "reviewedBy": "테스트"
+      },
+      "caption": ""
+    },
+    {
+      "photoId": "p5",
+      "src": "sample-media/room-5.png",
+      "spaceLabel": "현관",
+      "order": 5,
+      "useInVideo": true,
+      "isActualPhotoOfListing": true,
+      "generativeEdited": false,
+      "rights": {
+        "status": "CONFIRMED",
+        "basis": "자체 생성 테스트 이미지"
+      },
+      "privacy": {
+        "status": "CLEARED",
+        "checked": {
+          "faces": true,
+          "mail": true,
+          "vehiclePlate": true,
+          "doorLock": true
+        },
+        "reviewedBy": "테스트"
+      },
+      "caption": ""
+    },
+    {
+      "photoId": "p6",
+      "src": "sample-media/room-6.png",
+      "spaceLabel": "발코니",
+      "order": 6,
+      "useInVideo": true,
+      "isActualPhotoOfListing": true,
+      "generativeEdited": false,
+      "rights": {
+        "status": "CONFIRMED",
+        "basis": "자체 생성 테스트 이미지"
+      },
+      "privacy": {
+        "status": "CLEARED",
+        "checked": {
+          "faces": true,
+          "mail": true,
+          "vehiclePlate": true,
+          "doorLock": true
+        },
+        "reviewedBy": "테스트"
+      },
+      "caption": ""
+    },
+    {
+      "photoId": "p7",
+      "src": "sample-media/room-1.png",
+      "spaceLabel": "침실",
+      "order": 7,
+      "useInVideo": true,
+      "isActualPhotoOfListing": true,
+      "generativeEdited": false,
+      "rights": {
+        "status": "CONFIRMED",
+        "basis": "자체 생성 테스트 이미지"
+      },
+      "privacy": {
+        "status": "CLEARED",
+        "checked": {
+          "faces": true,
+          "mail": true,
+          "vehiclePlate": true,
+          "doorLock": true
+        },
+        "reviewedBy": "테스트"
+      },
+      "caption": ""
+    },
+    {
+      "photoId": "p8",
+      "src": "sample-media/room-2.png",
+      "spaceLabel": "드레스룸",
+      "order": 8,
+      "useInVideo": true,
+      "isActualPhotoOfListing": true,
+      "generativeEdited": false,
+      "rights": {
+        "status": "CONFIRMED",
+        "basis": "자체 생성 테스트 이미지"
+      },
+      "privacy": {
+        "status": "CLEARED",
+        "checked": {
+          "faces": true,
+          "mail": true,
+          "vehiclePlate": true,
+          "doorLock": true
+        },
+        "reviewedBy": "테스트"
+      },
+      "caption": ""
+    }
+  ],
+  "comparison": {
+    "queryDate": "2026-12-29",
+    "options": {
+      "areaToleranceM2": 5,
+      "recentDays": 90,
+      "minSample": 3,
+      "askingMaxAgeDays": 7,
+      "nearby": {
+        "enabled": false,
+        "scope": "SAME_LEGAL_DONG",
+        "complexNames": []
+      }
+    },
+    "askingRows": [
+      {
+        "rowId": "A-1",
+        "kind": "ASKING",
+        "dealType": "SALE",
+        "complex": {
+          "name": "가상한빛아파트",
+          "sido": "서울특별시",
+          "sigungu": "마포구",
+          "legalDong": "상암동",
+          "jibun": "123-4"
+        },
+        "exclusiveAreaM2": 84.97,
+        "floor": 3,
+        "priceManwon": 124000,
+        "source": {
+          "name": "제휴사 가상데이터",
+          "kind": "PARTNER_CSV",
+          "fileName": "asking.csv"
+        },
+        "verifiedAt": "2026-12-29",
+        "cancelled": "UNKNOWN",
+        "usage": {
+          "appViewAllowed": true,
+          "videoReuseAllowed": true,
+          "basis": "제휴 계약서(가상)"
+        },
+        "rawHash": "118c87d0716c777e",
+        "importBatchId": "8e74b19d",
+        "sourceRowNumber": 2
+      },
+      {
+        "rowId": "A-2",
+        "kind": "ASKING",
+        "dealType": "SALE",
+        "complex": {
+          "name": "가상한빛아파트",
+          "sido": "서울특별시",
+          "sigungu": "마포구",
+          "legalDong": "상암동",
+          "jibun": "123-4"
+        },
+        "exclusiveAreaM2": 84.97,
+        "floor": 9,
+        "priceManwon": 126500,
+        "source": {
+          "name": "제휴사 가상데이터",
+          "kind": "PARTNER_CSV",
+          "fileName": "asking.csv"
+        },
+        "verifiedAt": "2026-12-29",
+        "cancelled": "UNKNOWN",
+        "usage": {
+          "appViewAllowed": true,
+          "videoReuseAllowed": true,
+          "basis": "제휴 계약서(가상)"
+        },
+        "rawHash": "0a5eb555f8f9e613",
+        "importBatchId": "8e74b19d",
+        "sourceRowNumber": 3
+      },
+      {
+        "rowId": "A-3",
+        "kind": "ASKING",
+        "dealType": "SALE",
+        "complex": {
+          "name": "가상한빛아파트",
+          "sido": "서울특별시",
+          "sigungu": "마포구",
+          "legalDong": "상암동",
+          "jibun": "123-4"
+        },
+        "exclusiveAreaM2": 84.97,
+        "floor": 17,
+        "priceManwon": 128000,
+        "source": {
+          "name": "제휴사 가상데이터",
+          "kind": "PARTNER_CSV",
+          "fileName": "asking.csv"
+        },
+        "verifiedAt": "2026-12-29",
+        "cancelled": "UNKNOWN",
+        "usage": {
+          "appViewAllowed": true,
+          "videoReuseAllowed": true,
+          "basis": "제휴 계약서(가상)"
+        },
+        "rawHash": "cf6b86c719897a43",
+        "importBatchId": "8e74b19d",
+        "sourceRowNumber": 4
+      },
+      {
+        "rowId": "A-4",
+        "kind": "ASKING",
+        "dealType": "SALE",
+        "complex": {
+          "name": "가상한빛아파트",
+          "sido": "서울특별시",
+          "sigungu": "마포구",
+          "legalDong": "상암동",
+          "jibun": "123-4"
+        },
+        "exclusiveAreaM2": 84.97,
+        "floor": 12,
+        "priceManwon": 125000,
+        "source": {
+          "name": "제휴사 가상데이터",
+          "kind": "PARTNER_CSV",
+          "fileName": "asking.csv"
+        },
+        "verifiedAt": "2026-12-29",
+        "cancelled": "UNKNOWN",
+        "usage": {
+          "appViewAllowed": true,
+          "videoReuseAllowed": true,
+          "basis": "제휴 계약서(가상)"
+        },
+        "listingRef": "sample-sale-001",
+        "rawHash": "f9b6bb75d97305da",
+        "importBatchId": "8e74b19d",
+        "sourceRowNumber": 5
+      }
+    ],
+    "reportedRows": [
+      {
+        "rowId": "molit-c063d994-4",
+        "kind": "REPORTED_TRANSACTION",
+        "dealType": "SALE",
+        "complex": {
+          "name": "가상한빛아파트",
+          "sido": "서울특별시",
+          "sigungu": "마포구",
+          "legalDong": "상암동",
+          "jibun": "123-4"
+        },
+        "exclusiveAreaM2": 84.97,
+        "floor": 7,
+        "priceManwon": 118500,
+        "source": {
+          "name": "국토교통부 실거래가 공개시스템 CSV",
+          "kind": "MOLIT_CSV",
+          "fileName": "molit-apt-sale.csv"
+        },
+        "verifiedAt": "2026-12-29",
+        "contractDate": "2026-12-03",
+        "cancelled": "NO",
+        "usage": {
+          "appViewAllowed": true,
+          "videoReuseAllowed": true,
+          "basis": "공공 공개자료(국토교통부 실거래가 공개시스템)"
+        },
+        "rawHash": "779e6057cc975a5d",
+        "importBatchId": "c063d994",
+        "sourceRowNumber": 4
+      },
+      {
+        "rowId": "molit-c063d994-5",
+        "kind": "REPORTED_TRANSACTION",
+        "dealType": "SALE",
+        "complex": {
+          "name": "가상한빛아파트",
+          "sido": "서울특별시",
+          "sigungu": "마포구",
+          "legalDong": "상암동",
+          "jibun": "123-4"
+        },
+        "exclusiveAreaM2": 84.97,
+        "floor": 15,
+        "priceManwon": 121000,
+        "source": {
+          "name": "국토교통부 실거래가 공개시스템 CSV",
+          "kind": "MOLIT_CSV",
+          "fileName": "molit-apt-sale.csv"
+        },
+        "verifiedAt": "2026-12-29",
+        "contractDate": "2026-12-10",
+        "cancelled": "NO",
+        "usage": {
+          "appViewAllowed": true,
+          "videoReuseAllowed": true,
+          "basis": "공공 공개자료(국토교통부 실거래가 공개시스템)"
+        },
+        "rawHash": "03e52a6964f294df",
+        "importBatchId": "c063d994",
+        "sourceRowNumber": 5
+      },
+      {
+        "rowId": "molit-c063d994-6",
+        "kind": "REPORTED_TRANSACTION",
+        "dealType": "SALE",
+        "complex": {
+          "name": "가상한빛아파트",
+          "sido": "서울특별시",
+          "sigungu": "마포구",
+          "legalDong": "상암동",
+          "jibun": "123-4"
+        },
+        "exclusiveAreaM2": 84.5,
+        "floor": 9,
+        "priceManwon": 119800,
+        "source": {
+          "name": "국토교통부 실거래가 공개시스템 CSV",
+          "kind": "MOLIT_CSV",
+          "fileName": "molit-apt-sale.csv"
+        },
+        "verifiedAt": "2026-12-29",
+        "contractDate": "2026-11-21",
+        "cancelled": "NO",
+        "usage": {
+          "appViewAllowed": true,
+          "videoReuseAllowed": true,
+          "basis": "공공 공개자료(국토교통부 실거래가 공개시스템)"
+        },
+        "rawHash": "ae49543099a886a2",
+        "importBatchId": "c063d994",
+        "sourceRowNumber": 6
+      },
+      {
+        "rowId": "molit-c063d994-7",
+        "kind": "REPORTED_TRANSACTION",
+        "dealType": "SALE",
+        "complex": {
+          "name": "가상한빛아파트",
+          "sido": "서울특별시",
+          "sigungu": "마포구",
+          "legalDong": "상암동",
+          "jibun": "123-4"
+        },
+        "exclusiveAreaM2": 84.97,
+        "floor": 20,
+        "priceManwon": 122500,
+        "source": {
+          "name": "국토교통부 실거래가 공개시스템 CSV",
+          "kind": "MOLIT_CSV",
+          "fileName": "molit-apt-sale.csv"
+        },
+        "verifiedAt": "2026-12-29",
+        "contractDate": "2026-11-02",
+        "cancelled": "NO",
+        "usage": {
+          "appViewAllowed": true,
+          "videoReuseAllowed": true,
+          "basis": "공공 공개자료(국토교통부 실거래가 공개시스템)"
+        },
+        "rawHash": "6583906605d597d3",
+        "importBatchId": "c063d994",
+        "sourceRowNumber": 7
+      },
+      {
+        "rowId": "molit-c063d994-8",
+        "kind": "REPORTED_TRANSACTION",
+        "dealType": "SALE",
+        "complex": {
+          "name": "가상한빛아파트",
+          "sido": "서울특별시",
+          "sigungu": "마포구",
+          "legalDong": "상암동",
+          "jibun": "123-4"
+        },
+        "exclusiveAreaM2": 84.97,
+        "floor": 4,
+        "priceManwon": 117000,
+        "source": {
+          "name": "국토교통부 실거래가 공개시스템 CSV",
+          "kind": "MOLIT_CSV",
+          "fileName": "molit-apt-sale.csv"
+        },
+        "verifiedAt": "2026-12-29",
+        "contractDate": "2026-10-14",
+        "cancelled": "NO",
+        "usage": {
+          "appViewAllowed": true,
+          "videoReuseAllowed": true,
+          "basis": "공공 공개자료(국토교통부 실거래가 공개시스템)"
+        },
+        "rawHash": "25627f0a5103bd4a",
+        "importBatchId": "c063d994",
+        "sourceRowNumber": 8
+      },
+      {
+        "rowId": "molit-c063d994-9",
+        "kind": "REPORTED_TRANSACTION",
+        "dealType": "SALE",
+        "complex": {
+          "name": "가상한빛아파트",
+          "sido": "서울특별시",
+          "sigungu": "마포구",
+          "legalDong": "상암동",
+          "jibun": "123-4"
+        },
+        "exclusiveAreaM2": 84.97,
+        "floor": 11,
+        "priceManwon": 110000,
+        "source": {
+          "name": "국토교통부 실거래가 공개시스템 CSV",
+          "kind": "MOLIT_CSV",
+          "fileName": "molit-apt-sale.csv"
+        },
+        "verifiedAt": "2026-12-29",
+        "contractDate": "2026-12-01",
+        "cancelled": "YES",
+        "usage": {
+          "appViewAllowed": true,
+          "videoReuseAllowed": true,
+          "basis": "공공 공개자료(국토교통부 실거래가 공개시스템)"
+        },
+        "rawHash": "bc886e0870b4bde8",
+        "importBatchId": "c063d994",
+        "sourceRowNumber": 9
+      },
+      {
+        "rowId": "molit-c063d994-10",
+        "kind": "REPORTED_TRANSACTION",
+        "dealType": "SALE",
+        "complex": {
+          "name": "가상한빛아파트",
+          "sido": "서울특별시",
+          "sigungu": "마포구",
+          "legalDong": "상암동",
+          "jibun": "123-4"
+        },
+        "exclusiveAreaM2": 59.9,
+        "floor": 8,
+        "priceManwon": 85000,
+        "source": {
+          "name": "국토교통부 실거래가 공개시스템 CSV",
+          "kind": "MOLIT_CSV",
+          "fileName": "molit-apt-sale.csv"
+        },
+        "verifiedAt": "2026-12-29",
+        "contractDate": "2026-12-05",
+        "cancelled": "NO",
+        "usage": {
+          "appViewAllowed": true,
+          "videoReuseAllowed": true,
+          "basis": "공공 공개자료(국토교통부 실거래가 공개시스템)"
+        },
+        "rawHash": "8c6d27ad7bbc1771",
+        "importBatchId": "c063d994",
+        "sourceRowNumber": 10
+      },
+      {
+        "rowId": "molit-c063d994-11",
+        "kind": "REPORTED_TRANSACTION",
+        "dealType": "SALE",
+        "complex": {
+          "name": "가상한빛아파트",
+          "sido": "서울특별시",
+          "sigungu": "마포구",
+          "legalDong": "상암동",
+          "jibun": "123-4"
+        },
+        "exclusiveAreaM2": 84.97,
+        "floor": 8,
+        "priceManwon": 105000,
+        "source": {
+          "name": "국토교통부 실거래가 공개시스템 CSV",
+          "kind": "MOLIT_CSV",
+          "fileName": "molit-apt-sale.csv"
+        },
+        "verifiedAt": "2026-12-29",
+        "contractDate": "2025-06-05",
+        "cancelled": "NO",
+        "usage": {
+          "appViewAllowed": true,
+          "videoReuseAllowed": true,
+          "basis": "공공 공개자료(국토교통부 실거래가 공개시스템)"
+        },
+        "rawHash": "7c93cc134fdc8fe1",
+        "importBatchId": "c063d994",
+        "sourceRowNumber": 11
+      },
+      {
+        "rowId": "molit-c063d994-12",
+        "kind": "REPORTED_TRANSACTION",
+        "dealType": "SALE",
+        "complex": {
+          "name": "가상다온아파트",
+          "sido": "서울특별시",
+          "sigungu": "마포구",
+          "legalDong": "상암동",
+          "jibun": "200-1"
+        },
+        "exclusiveAreaM2": 84.97,
+        "floor": 8,
+        "priceManwon": 126000,
+        "source": {
+          "name": "국토교통부 실거래가 공개시스템 CSV",
+          "kind": "MOLIT_CSV",
+          "fileName": "molit-apt-sale.csv"
+        },
+        "verifiedAt": "2026-12-29",
+        "contractDate": "2026-12-05",
+        "cancelled": "NO",
+        "usage": {
+          "appViewAllowed": true,
+          "videoReuseAllowed": true,
+          "basis": "공공 공개자료(국토교통부 실거래가 공개시스템)"
+        },
+        "rawHash": "7839e49516279ea6",
+        "importBatchId": "c063d994",
+        "sourceRowNumber": 12
+      },
+      {
+        "rowId": "molit-c063d994-13",
+        "kind": "REPORTED_TRANSACTION",
+        "dealType": "SALE",
+        "complex": {
+          "name": "가상한빛아파트",
+          "sido": "서울특별시",
+          "sigungu": "마포구",
+          "legalDong": "성산동",
+          "jibun": "55-1"
+        },
+        "exclusiveAreaM2": 84.97,
+        "floor": 8,
+        "priceManwon": 99000,
+        "source": {
+          "name": "국토교통부 실거래가 공개시스템 CSV",
+          "kind": "MOLIT_CSV",
+          "fileName": "molit-apt-sale.csv"
+        },
+        "verifiedAt": "2026-12-29",
+        "contractDate": "2026-12-06",
+        "cancelled": "NO",
+        "usage": {
+          "appViewAllowed": true,
+          "videoReuseAllowed": true,
+          "basis": "공공 공개자료(국토교통부 실거래가 공개시스템)"
+        },
+        "rawHash": "774c2899d7743713",
+        "importBatchId": "c063d994",
+        "sourceRowNumber": 13
+      }
+    ],
+    "cardSelection": {
+      "reported": true,
+      "asking": false,
+      "nearby": false
+    },
+    "naverUrl": ""
+  }
+}

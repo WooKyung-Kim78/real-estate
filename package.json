@@ -1,0 +1,43 @@
+{
+    "name": "real-estate-shorts",
+    "version": "1.0.0",
+    "description": "Korean apartment listing YouTube Shorts maker (local app)",
+    "scripts": {
+        "test": "vitest run",
+        "typecheck": "tsc --noEmit",
+        "samples": "tsx scripts/make-samples.ts",
+        "stills": "tsx scripts/stills.ts",
+        "studio": "remotion studio src/remotion/index.ts",
+        "render": "tsx scripts/render.ts",
+        "import:molit": "tsx scripts/import-molit.ts",
+        "mock:openai":  "tsx scripts/mock-openai.ts",
+        "server": "tsx server/index.ts",
+        "app": "vite",
+        "dev": "concurrently -k -n api,ui \"npm:server\" \"npm:app\"",
+        "build": "vite build"
+    },
+    "dependencies": {
+        "@remotion/bundler": "^4.0.552",
+        "@remotion/cli": "^4.0.552",
+        "@remotion/player": "^4.0.552",
+        "@remotion/renderer": "^4.0.552",
+        "react": "^18.3.1",
+        "react-dom": "^18.3.1",
+        "remotion": "^4.0.552",
+        "sharp": "^0.35.6",
+        "zod": "^3.25.76"
+    },
+    "devDependencies": {
+        "@types/node": "^26.6.12",
+        "@types/react": "^18.3.33",
+        "@types/react-dom": "^18.3.7",
+        "@vitejs/plugin-react": "^4.7.0",
+        "concurrently": "^10.1.0",
+        "tsx": "^4.23.16",
+        "typescript": "^7.1.2",
+        "vite": "^8.4.6",
+        "vitest": "^5.1.2"
+    },
+    "type": "module",
+    "private": "true"
+}

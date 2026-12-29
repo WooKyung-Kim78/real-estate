@@ -1,0 +1,39 @@
+import React from 'react';
+import { Composition } from 'remotion';
+import { z } from 'zod';
+import { planRender } from '../lib/exportGuard';
+import { ProjectSchema } from '../lib/schema';
+import { sampleProject } from '../lib/samples';
+import { FPS, HEIGHT, WIDTH } from '../lib/storyboard';
+import { COMPOSITION_ID } from './constants';
+import { ListingVideo, type ListingVideoProps } from './ListingVideo';
+
+export { COMPOSITION_ID };
+
+const propsSchema = z.object({
+  project: ProjectSchema,
+  requestedMode: z.enum(['review', 'publish']),
+});
+
+// Studio 기본 미리보기는 가상 샘플(테스트 데이터)이므로 항상 ‘테스트용 · 게시 금지’ 워터마크가 붙는다
+const defaultProps: ListingVideoProps = {
+  project: { ...sampleProject({ approved: false }), listing: { ...sampleProject({ approved: false }).listing, isTestData: true } },
+  requestedMode: 'review',
+};
+
+export const Root: React.FC = () => (
+  <Composition<typeof propsSchema, ListingVideoProps>
+    id={COMPOSITION_ID}
+    component={ListingVideo}
+    schema={propsSchema}
+    defaultProps={defaultProps}
+    width={WIDTH}
+    height={HEIGHT}
+    fps={FPS}
+    durationInFrames={FPS * 50}
+    calculateMetadata={({ props }) => {
+      const plan = planRender(props.project, props.requestedMode);
+      return { durationInFrames: Math.max(FPS, plan.storyboard.totalFrames) };
+    }}
+  />
+);
