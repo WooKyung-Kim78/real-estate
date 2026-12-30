@@ -1,11 +1,11 @@
-import { describe, expect, it } from 'vitest';
+﻿import { describe, expect, it } from 'vitest';
 import { CaptionError } from '../../src/lib/ai/types';
 import { ClaudeProvider, buildClaudeRequest } from './claude';
 import { GeminiProvider, buildGeminiRequest } from './gemini';
 import { parseModelJson } from '../../src/lib/ai/guard';
 
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
-const GOOD = { caption: '싱크대 옆으로 이어지는 조리대', description: '주방 싱크대 옆으로 조리대가 이어져 있습니다.', needsReview: false, reviewReason: null };
+const GOOD = { caption: '싱크대 옆으로 이어지는 조리대', description: '주방 싱크대 옆으로 조리대가 이어져 있습니다.', needsReview: false, reviewReason: null, spaceLabel: null, noteFactsUsed: [] };
 const input = { model: 'm-1', image: { mimeType: 'image/jpeg' as const, bytes: new Uint8Array([1, 2, 3]) }, spaceLabel: '주방', timeoutMs: 1000 };
 const KEY = 'SECRET-PROVIDER-KEY-0987654321';
 const code = async (p: Promise<unknown>) => {
@@ -35,7 +35,8 @@ describe('Gemini 공급자', () => {
     expect(body.contents[0].parts[0].text).toContain('주방');
     expect(body.contents[0].parts[1].inline_data).toMatchObject({ mime_type: 'image/jpeg', data: 'AQID' });
     expect(body.generationConfig).toMatchObject({ responseMimeType: 'application/json' });
-    expect(body.generationConfig.responseSchema.required).toEqual(['caption', 'description', 'needsReview', 'reviewReason']);
+    expect(body.generationConfig.responseSchema.required).toEqual(['caption', 'description', 'needsReview', 'reviewReason', 'spaceLabel', 'noteFactsUsed']);
+    expect(body.generationConfig.responseSchema.properties).toMatchObject({ reviewReason: { type: 'STRING', nullable: true }, spaceLabel: { type: 'STRING', nullable: true }, noteFactsUsed: { type: 'ARRAY', items: { type: 'STRING' } } });
     for (const k of ['tools', 'toolConfig', 'safetySettings']) expect(k in body, k).toBe(false);
     expect(JSON.stringify(buildGeminiRequest(input))).not.toContain(KEY);
   });
@@ -144,3 +145,4 @@ describe('Claude 공급자', () => {
     expect(new ClaudeProvider().keyEnvName).toBe('ANTHROPIC_API_KEY');
   });
 });
+

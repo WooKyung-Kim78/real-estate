@@ -1,11 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { ChevronLeftIcon, ChevronRightIcon } from 'lucide-react';
 import { failedIds, runBatch, type BatchItem } from '../lib/ai/batch';
-import { aiSendEligibility, applyDraftResult, applyDraftToCaption, editDraft, imageVersionOf, selectBatchTargets, type ApplyCaptionError } from '../lib/ai/guard';
+import { aiSendEligibility, applyAllDrafts, applyDraftLabel, applyDraftResult, applyDraftToCaption, editDraft, imageVersionOf, selectBatchTargets, type ApplyCaptionError, type ApplyLabelError } from '../lib/ai/guard';
 import { CAPTION_MAX_CHARS, ERROR_MESSAGE } from '../lib/ai/types';
 import { photoUrl } from '../lib/media';
+import { isPhotoConfirmed } from '../lib/photoAttestation';
 import type { Photo, Project } from '../lib/schema';
 import { SPACE_LABELS } from '../lib/schema';
 import { api, ApiError, type PublicAiSettings } from './api';
+import { PhotoAttestation } from './components/PhotoAttestation';
 import { Alert, AlertDescription } from './components/ui/alert';
 import { Badge } from './components/ui/badge';
 import { Button } from './components/ui/button';
@@ -21,10 +24,17 @@ type Run = { state: 'running' | 'error' | 'discarded'; message?: string };
 const APPLY_MESSAGE: Record<ApplyCaptionError, string> = {
   NO_DRAFT: '적용할 초안이 없습니다.',
   DRAFT_STALE: '초안을 만든 뒤 사진이 바뀌어 적용할 수 없습니다. 다시 생성하세요.',
-  REVIEW_REQUIRED: '확인이 필요한 초안입니다. “검토했음”을 체크한 뒤 적용하세요.',
+  REVIEW_REQUIRED: '확인이 필요한 초안입니다. 사진과 내용을 확인한 뒤 적용하세요.',
   EXISTING_CAPTION: '이미 입력된 자막이 있습니다.',
   INVALID_CAPTION: `자막이 비었거나 ${CAPTION_MAX_CHARS}자를 넘습니다.`,
   FORBIDDEN_PHRASE: '우위·확정 표현 또는 확인되지 않은 문구가 포함되어 적용할 수 없습니다.',
+};
+
+const LABEL_MESSAGE: Record<ApplyLabelError, string> = {
+  NO_DRAFT: '적용할 초안이 없습니다.',
+  DRAFT_STALE: '초안을 만든 뒤 사진이 바뀌어 적용할 수 없습니다. 다시 생성하세요.',
+  NO_LABEL: 'AI 가 제안한 공간 라벨이 없습니다.',
+  EXISTING_LABEL: '이미 정한 공간 라벨이 있습니다.',
 };
 
 export const PhotosTab: React.FC<TabProps & { projectId: string; setMsg: (m: string) => void; save: () => Promise<Project | null> }> = ({ project, update, mutate, projectId, setMsg, save }) => {
@@ -34,9 +44,10 @@ export const PhotosTab: React.FC<TabProps & { projectId: string; setMsg: (m: str
   const [ai, setAi] = useState<PublicAiSettings | null>(null);
   const [runs, setRuns] = useState<Record<string, Run>>({});
   const [editing, setEditing] = useState<Record<string, boolean>>({});
-  const [reviewed, setReviewed] = useState<Record<string, boolean>>({});
   const [consent, setConsent] = useState<{ label: string; destination: string; notice: string; resolve: (ok: boolean) => void } | null>(null);
   const [batch, setBatch] = useState<BatchItem[]>([]);
+  // 사진을 크게 보는 창에 띄운 사진 (photoId)
+  const [viewId, setViewId] = useState<string | null>(null);
   const photos = [...project.photos].sort((a, b) => a.order - b.order);
 
   useEffect(() => {
@@ -94,7 +105,7 @@ export const PhotosTab: React.FC<TabProps & { projectId: string; setMsg: (m: str
         privacy: { status: 'PENDING', checked: { faces: false, mail: false, vehiclePlate: false, doorLock: false }, reviewedBy: '' },
         ai: { sendAllowed: false, maskedReviewed: false, captionSource: x.ai.captionSource },
       }));
-      setMsg('사진을 교체했습니다. 실제 사진 여부·권한·개인정보 검토를 다시 확인하세요.');
+      setMsg('사진을 교체했습니다. 위의 ‘사진 확인’을 다시 체크하세요.');
     } catch (e) {
       setMsg(`교체 실패: ${(e as Error).message}`);
     }
@@ -172,7 +183,6 @@ export const PhotosTab: React.FC<TabProps & { projectId: string; setMsg: (m: str
         return rest;
       });
       setEditing((x) => ({ ...x, [photoId]: false }));
-      setReviewed((x) => ({ ...x, [photoId]: false }));
     } catch (err) {
       const message = err instanceof ApiError ? err.message : (err as Error).message;
       setRuns((r) => (r[photoId]?.state === 'discarded' ? r : { ...r, [photoId]: { state: 'error', message } }));
@@ -191,17 +201,37 @@ export const PhotosTab: React.FC<TabProps & { projectId: string; setMsg: (m: str
   };
 
   const batchGenerate = async (retryOnly = false) => {
-    const ids = retryOnly ? failedIds(batch) : selectBatchTargets(latest.current.photos, 10).ids;
-    if (!ids.length) return setMsg('일괄 생성 대상이 없습니다. (자막·설명·초안이 없고 외부 전송이 허용된 사진만 대상입니다)');
+    const { ids, skipped } = selectBatchTargets(latest.current.photos, 10);
+    const target = retryOnly ? failedIds(batch) : ids;
+    if (!target.length) {
+      if (!skipped.length) return setMsg('분석할 사진이 없습니다. 모든 사진에 이미 초안이 있거나 자막·설명과 공간 라벨이 정해져 있습니다.');
+      const why = new Map<string, number>();
+      for (const s of skipped) why.set(s.reason, (why.get(s.reason) ?? 0) + 1);
+      return setMsg(
+        `분석할 수 있는 사진이 없습니다. 외부 전송 조건을 충족한 사진만 AI 에 보낼 수 있습니다 — ${[...why].map(([r, n]) => `${n}장: ${r}`).join(' / ')}. ‘사진 확인’을 체크한 뒤 ‘검토 끝난 사진 전송 허용’을 누르세요.`,
+      );
+    }
     if (!(await ensureReady()) || !(await save())) return;
-    const items = await runBatch(ids, generateOne, { concurrency: 2, max: 10, onUpdate: setBatch });
+    const items = await runBatch(target, generateOne, { concurrency: 2, max: 10, onUpdate: setBatch });
     setBatch(items);
     const failed = failedIds(items).length;
-    setMsg(failed ? `일괄 생성 완료: ${items.length - failed}장 성공, ${failed}장 실패 (실패한 사진만 다시 시도할 수 있습니다)` : `일괄 생성 완료: ${items.length}장`);
+    const skippedNote = !retryOnly && skipped.length ? ` (전송 조건 미충족 ${skipped.length}장은 제외)` : '';
+    setMsg(failed ? `일괄 생성 완료: ${items.length - failed}장 성공, ${failed}장 실패 (실패한 사진만 다시 시도할 수 있습니다)${skippedNote}` : `일괄 생성 완료: ${items.length}장${skippedNote}`);
+  };
+
+  /** 개인정보 검토(4개 항목)를 이미 마친 사진만 외부 전송 허용으로 바꾼다. 검토 자체를 대신하지는 않는다. */
+  const allowReviewedPhotos = () => {
+    const ready = latest.current.photos.filter((p) => !p.ai.sendAllowed && p.privacy.status === 'CLEARED' && p.privacy.checked.faces && p.privacy.checked.mail && p.privacy.checked.vehiclePlate && p.privacy.checked.doorLock);
+    if (!ready.length) return setMsg('전송 허용으로 바꿀 사진이 없습니다. 먼저 위의 ‘사진 확인’을 체크하세요.');
+    if (!window.confirm(`개인정보 검토(얼굴·우편물·차량번호·도어락)를 마친 사진 ${ready.length}장을 AI 공급자 전송 허용으로 바꿉니다. 전송되는 것은 메타데이터를 제거한 사본이며, 허용은 사진별로 다시 끌 수 있습니다. 계속할까요?`)) return;
+    const ids = new Set(ready.map((p) => p.photoId));
+    mutate((p) => ({ ...p, photos: p.photos.map((x) => (ids.has(x.photoId) ? { ...x, ai: { ...x.ai, sendAllowed: true } } : x)) }));
+    setMsg(`${ready.length}장을 전송 허용으로 바꿨습니다.`);
   };
 
   const applyCaption = (photo: Photo) => {
-    const opts = { reviewConfirmed: !!reviewed[photo.photoId] };
+    // ‘자막에 적용’을 직접 누르는 것이 확인이다. ‘확인 필요’ 초안은 화면에 주의만 표시한다
+    const opts = { reviewConfirmed: true };
     let r = applyDraftToCaption(latest.current, photo.photoId, opts);
     let overwrite = false;
     if (r.error === 'EXISTING_CAPTION') {
@@ -214,11 +244,94 @@ export const PhotosTab: React.FC<TabProps & { projectId: string; setMsg: (m: str
     setMsg('자막에 적용했습니다. 자막이 바뀌었으므로 기존 승인은 무효가 되며 다시 검토·승인해야 합니다.');
   };
 
+  const applyLabel = (photo: Photo) => {
+    let r = applyDraftLabel(latest.current, photo.photoId);
+    let overwrite = false;
+    if (r.error === 'EXISTING_LABEL') {
+      if (!window.confirm('이미 정한 공간 라벨이 있습니다. AI 제안 라벨로 바꿀까요?')) return;
+      overwrite = true;
+      r = applyDraftLabel(latest.current, photo.photoId, { overwriteExisting: true });
+    }
+    if (r.error) return setMsg(LABEL_MESSAGE[r.error]);
+    mutate((p) => applyDraftLabel(p, photo.photoId, { overwriteExisting: overwrite }).project);
+    setMsg('공간 라벨을 적용했습니다.');
+  };
+
+  const applyAll = () => {
+    const { summary } = applyAllDrafts(latest.current);
+    if (!summary.labels && !summary.captions) {
+      return setMsg(`적용할 초안이 없습니다.${summary.needsReview ? ` 확인 필요 ${summary.needsReview}장은 사진별로 검토하세요.` : ''}${summary.existing ? ` 직접 쓴 자막이 있는 ${summary.existing}장은 덮어쓰지 않았습니다.` : ''}`);
+    }
+    mutate((p) => applyAllDrafts(p).project);
+    setMsg(`공간 ${summary.labels}장 · 자막 ${summary.captions}장 적용${summary.needsReview ? `, 확인 필요 ${summary.needsReview}장은 사진별로 검토하세요` : ''}${summary.existing ? ` (직접 쓴 자막 ${summary.existing}장은 유지)` : ''}`);
+  };
+
+  /** ‘확인 필요’ 초안까지 사용자가 사유를 읽고 적용하겠다고 확인한 경우에만 한꺼번에 적용한다 */
+  const applyAllIncludingReview = () => {
+    const pending = latest.current.photos.filter((p) => p.ai.draft?.needsReview && p.ai.draft.imageVersion === imageVersionOf(p));
+    if (!pending.length) return setMsg('확인 필요 초안이 없습니다.');
+    const reasons = [...new Set(pending.map((p) => p.ai.draft!.reviewReason).filter((r): r is string => !!r))].slice(0, 4);
+    if (
+      !window.confirm(
+        `‘확인 필요’ 초안 ${pending.length}장을 검토했다고 보고 자막·공간에 적용합니다.\n\n${reasons.length ? `AI 가 밝힌 확인 사유:\n- ${reasons.join('\n- ')}\n\n` : ''}사진과 대조해 틀린 내용이 없는지 확인했나요? 금지 표현이나 미확인 정보(옵션·면적·방향 등)가 있으면 게시 검증에서 차단됩니다. 직접 쓴 자막은 덮어쓰지 않습니다.`,
+      )
+    )
+      return;
+    const { summary } = applyAllDrafts(latest.current, { includeNeedsReview: true });
+    mutate((p) => applyAllDrafts(p, { includeNeedsReview: true }).project);
+    setMsg(`확인 필요 초안을 포함해 공간 ${summary.labels}장 · 자막 ${summary.captions}장 적용${summary.failed ? `, 금지 표현 등으로 적용하지 못한 ${summary.failed}장은 사진별로 확인하세요` : ''}${summary.existing ? ` (직접 쓴 자막 ${summary.existing}장은 유지)` : ''}`);
+  };
+
   const aiReady = !!ai?.enabled;
+  const viewIndex = viewId ? photos.findIndex((p) => p.photoId === viewId) : -1;
+  const viewPhoto = viewIndex >= 0 ? photos[viewIndex] : undefined;
+  const stepView = (d: number) => {
+    if (viewIndex < 0 || !photos.length) return;
+    setViewId(photos[(viewIndex + d + photos.length) % photos.length].photoId);
+  };
   const batchBusy = batch.some((b) => b.status === 'running' || b.status === 'pending');
+  const hasDrafts = photos.some((p) => p.ai.draft);
 
   return (
     <>
+      <Dialog open={viewPhoto !== undefined} onOpenChange={(o) => !o && setViewId(null)}>
+        <DialogContent
+          className="flex max-h-[95dvh] flex-col gap-3 sm:max-w-5xl"
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowLeft') stepView(-1);
+            if (e.key === 'ArrowRight') stepView(1);
+          }}
+        >
+          {viewPhoto ? (
+            <>
+              <DialogHeader>
+                <DialogTitle>
+                  {viewIndex + 1} / {photos.length} · {viewPhoto.spaceLabel}
+                  {viewIndex === 0 ? ' (대표 사진)' : ''}
+                </DialogTitle>
+                <DialogDescription>
+                  {viewPhoto.photoId} · {viewPhoto.width && viewPhoto.height ? `${viewPhoto.width}×${viewPhoto.height}px` : '크기 정보 없음'}
+                  {viewPhoto.caption ? ` · 자막: ${viewPhoto.caption}` : ''} · 좌우 방향키로 넘기고 Esc 로 닫습니다
+                </DialogDescription>
+              </DialogHeader>
+              <div className="relative flex min-h-0 flex-1 items-center justify-center rounded-md bg-neutral-950">
+                <img src={photoUrl(viewPhoto.src)} alt={`${viewPhoto.spaceLabel} 원본 크기 미리보기`} className="max-h-[75dvh] max-w-full object-contain" data-testid="photo-lightbox-image" />
+                {photos.length > 1 ? (
+                  <>
+                    <Button type="button" size="icon" variant="secondary" className="absolute left-2 top-1/2 -translate-y-1/2 opacity-90" onClick={() => stepView(-1)} aria-label="이전 사진">
+                      <ChevronLeftIcon />
+                    </Button>
+                    <Button type="button" size="icon" variant="secondary" className="absolute right-2 top-1/2 -translate-y-1/2 opacity-90" onClick={() => stepView(1)} aria-label="다음 사진">
+                      <ChevronRightIcon />
+                    </Button>
+                  </>
+                ) : null}
+              </div>
+            </>
+          ) : null}
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={consent !== null} onOpenChange={(o) => !o && consent?.resolve(false)}>
         <DialogContent className="sm:max-w-xl">
           {consent ? (
@@ -230,7 +343,7 @@ export const PhotosTab: React.FC<TabProps & { projectId: string; setMsg: (m: str
               <ul className="list-disc space-y-1.5 pl-5 text-sm leading-relaxed">
                 <li>전송처: <code>{consent.destination}</code></li>
                 <li>전송 대상: 개인정보 검토가 끝나고 <strong>외부 전송을 허용한 사진</strong>만, 한 번에 1장씩.</li>
-                <li>전송 내용: 메타데이터(EXIF 위치정보 등)를 제거하고 크기를 줄인 <strong>사본</strong>과, 사용자가 고른 공간 라벨(예: 거실). 원본 파일은 변경하지 않습니다.</li>
+                <li>전송 내용: 메타데이터(EXIF 위치정보 등)를 제거하고 크기를 줄인 <strong>사본</strong>과, 사용자가 고른 공간 라벨(예: 거실), 그리고 매물 메모에서 가져와 체크해 둔 해당 공간 관련 사실(예: ‘욕실 3개’). 원본 파일은 변경하지 않습니다.</li>
                 <li>전송하지 않는 것: 상세 주소, 연락처, 매물 전체 데이터, 비교 매물 데이터. 웹 검색·도구는 사용하지 않습니다.</li>
                 <li><strong>데이터 취급:</strong> {consent.notice}</li>
                 <li>미리보기와 MP4 렌더 과정에서는 AI 를 호출하지 않습니다.</li>
@@ -245,8 +358,9 @@ export const PhotosTab: React.FC<TabProps & { projectId: string; setMsg: (m: str
         </DialogContent>
       </Dialog>
 
-      <Section title={`사진 (${photos.length}/10)`} note="해당 매물(호실)의 실제 사진만 사용하세요. 다른 호실 사진, 구조·전망을 바꾸는 생성형 보정 사진은 사용할 수 없습니다. 얼굴·우편물·차량번호·도어락 노출을 직접 확인하세요. 사진은 서버에 로그인한 내 계정의 매물로만 저장되며, 다른 사용자는 볼 수 없습니다.">
+      <Section title={`사진 (${photos.length}/10)`} note="해당 매물(호실)의 실제 사진만 사용하세요. 다른 호실 사진, 구조·전망을 바꾸는 생성형 보정 사진은 사용할 수 없습니다. 사진 확인은 아래 안내문에서 한 번만 체크합니다. 사진은 서버에 로그인한 내 계정의 매물로만 저장되며, 다른 사용자는 볼 수 없습니다.">
         <Input ref={input} type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" multiple aria-label="사진 파일 선택" onChange={(e) => upload(e.target.files)} disabled={photos.length >= 10} />
+        <PhotoAttestation project={project} mutate={mutate} />
         {ai && ai.enabled && !ai.keyConfigured ? (
           <Alert variant="warning" className="my-3">
             <AlertDescription>
@@ -257,9 +371,14 @@ export const PhotosTab: React.FC<TabProps & { projectId: string; setMsg: (m: str
         ) : null}
         <div className="row">
           <Button variant="outline" disabled={!aiReady || batchBusy} onClick={() => batchGenerate(false)} title={aiReady ? '' : '설정에서 AI 사진 설명을 켜세요'}>
-            설명 없는 사진 일괄 생성 (최대 10장 · 동시 2건)
+            사진 AI 분석 (공간·자막 초안 일괄 생성)
           </Button>
           {failedIds(batch).length > 0 && !batchBusy ? <Button variant="outline" onClick={() => batchGenerate(true)}>실패한 사진만 다시 시도 ({failedIds(batch).length})</Button> : null}
+          <Button variant="outline" disabled={!hasDrafts || batchBusy} onClick={applyAll}>AI 초안 일괄 적용</Button>
+          {photos.some((p) => p.ai.draft?.needsReview && !p.caption.trim()) ? (
+            <Button variant="outline" disabled={batchBusy} onClick={applyAllIncludingReview} title="AI 가 ‘확인 필요’로 표시한 초안의 사유를 확인한 뒤 한꺼번에 적용합니다">확인 필요 초안까지 모두 적용</Button>
+          ) : null}
+          <Button variant="outline" disabled={batchBusy || !photos.some((p) => !p.ai.sendAllowed)} onClick={allowReviewedPhotos} title="‘사진 확인’을 마친 사진만 대상입니다">검토 끝난 사진 전송 허용</Button>
           {!aiReady ? <span className="note">AI 사진 설명이 꺼져 있습니다 (<a className="text-primary underline underline-offset-4" href={href(paths.settings)}>설정</a>). 수동 편집은 그대로 사용할 수 있습니다.</span> : null}
           {batch.length ? (
             <span className="note">
@@ -267,6 +386,11 @@ export const PhotosTab: React.FC<TabProps & { projectId: string; setMsg: (m: str
             </span>
           ) : null}
         </div>
+        <p className="note">
+          자막·설명이 없는 사진(또는 공간이 ‘기타 실내’인 사진)을 최대 10장, 동시 2건씩 분석합니다. 사진을 보고 공간(거실/욕실 등)도 제안하며, 공간 라벨은 사용자가 정하지 않은(기타 실내) 사진에만 적용됩니다.
+          ‘AI 초안 일괄 적용’은 직접 쓴 자막·정한 공간은 덮어쓰지 않고 ‘확인 필요’ 초안은 적용하지 않습니다.
+          외부 전송 준비: ① 위의 ‘사진 확인’ 체크 → ② ‘검토 끝난 사진 전송 허용’ → ③ ‘사진 AI 분석’. 개인정보가 보이는 사진은 ‘영상에 사용’을 해제하거나 가린 사본을 올리세요.
+        </p>
         <div className="mt-3 flex flex-col gap-4">
           {photos.map((p, i) => {
             const elig = aiSendEligibility(p);
@@ -275,7 +399,15 @@ export const PhotosTab: React.FC<TabProps & { projectId: string; setMsg: (m: str
             const stale = d && d.imageVersion !== imageVersionOf(p);
             return (
               <div key={p.photoId} className="flex flex-col gap-4 rounded-lg border p-4 sm:flex-row">
-                <img src={photoUrl(p.src)} alt={p.spaceLabel} className="h-40 w-full shrink-0 rounded-md bg-neutral-900 object-contain sm:w-44" />
+                <button
+                  type="button"
+                  onClick={() => setViewId(p.photoId)}
+                  className="h-40 w-full shrink-0 cursor-zoom-in overflow-hidden rounded-md bg-neutral-900 focus-visible:ring-2 focus-visible:ring-ring sm:w-44"
+                  aria-label={`${i + 1}번 사진(${p.spaceLabel}) 크게 보기`}
+                  title="클릭하면 크게 봅니다"
+                >
+                  <img src={photoUrl(p.src)} alt={p.spaceLabel} className="h-full w-full object-contain" />
+                </button>
                 <div className="min-w-0 flex-1">
                   <div className="row">
                     <strong>
@@ -300,32 +432,7 @@ export const PhotosTab: React.FC<TabProps & { projectId: string; setMsg: (m: str
                   </div>
                   <div className="row">
                     <Check label="영상에 사용" checked={p.useInVideo} onChange={(v) => patch(p.photoId, (x) => ({ ...x, useInVideo: v }))} />
-                    <Check label="이 매물(호실)의 실제 사진" checked={p.isActualPhotoOfListing} onChange={(v) => patch(p.photoId, (x) => ({ ...x, isActualPhotoOfListing: v }))} />
-                    <Check label="생성형 보정(구조·전망 변경) 있음" checked={p.generativeEdited} onChange={(v) => patch(p.photoId, (x) => ({ ...x, generativeEdited: v }))} />
-                  </div>
-                  <div className="grid">
-                    <Select
-                      label="사용 권한"
-                      value={p.rights.status}
-                      options={[['UNCONFIRMED', '미확인'], ['CONFIRMED', '확인됨']]}
-                      onChange={(v) => v && patch(p.photoId, (x) => ({ ...x, rights: { ...x.rights, status: v } }))}
-                    />
-                    <Field wide label="권한 근거">
-                      <Input value={p.rights.basis} onChange={(e) => patch(p.photoId, (x) => ({ ...x, rights: { ...x.rights, basis: e.target.value } }))} />
-                    </Field>
-                    <Select
-                      label="개인정보 검토"
-                      value={p.privacy.status}
-                      options={[['PENDING', '검토 전'], ['CLEARED', '노출 없음'], ['ISSUES_FOUND', '노출 있음']]}
-                      onChange={(v) => v && patch(p.photoId, (x) => ({ ...x, privacy: { ...x.privacy, status: v } }))}
-                    />
-                  </div>
-                  <div className="row">
-                    {(
-                      [['faces', '얼굴'], ['mail', '우편물'], ['vehiclePlate', '차량번호'], ['doorLock', '도어락']] as const
-                    ).map(([k, label]) => (
-                      <Check key={k} label={`${label} 검토함`} checked={p.privacy.checked[k]} onChange={(v) => patch(p.photoId, (x) => ({ ...x, privacy: { ...x.privacy, checked: { ...x.privacy.checked, [k]: v } } }))} />
-                    ))}
+                    {!p.useInVideo ? <Badge variant="muted">영상에서 제외</Badge> : isPhotoConfirmed(p) ? <Badge variant="success">확인됨</Badge> : <Badge variant="warning">확인 전 (위의 ‘사진 확인’)</Badge>}
                   </div>
 
                   <div className="my-3 rounded-lg border border-dashed border-primary/40 bg-primary/5 p-3">
@@ -357,6 +464,19 @@ export const PhotosTab: React.FC<TabProps & { projectId: string; setMsg: (m: str
                     {d ? (
                       <div className="mt-2 flex flex-col gap-3 rounded-md border bg-background p-3">
                         <Badge variant="secondary" className="self-start">초안 · {d.provider} {d.model}{d.edited ? ' · 편집됨' : ''}</Badge>
+                        <div className="flex flex-wrap items-center gap-2 text-sm">
+                          {d.spaceLabel ? (
+                            <>
+                              <Badge variant="info">AI 제안 공간: {d.spaceLabel}</Badge>
+                              <Button size="sm" variant="outline" disabled={!!stale || p.spaceLabel === d.spaceLabel} onClick={() => applyLabel(p)}>
+                                {p.spaceLabel === d.spaceLabel ? '적용됨' : 'AI 라벨 적용'}
+                              </Button>
+                            </>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">AI 가 공간을 제안하지 않았습니다.</span>
+                          )}
+                        </div>
+                        {d.noteFactsUsed?.length ? <p className="note">메모 기재 사용: {d.noteFactsUsed.join(', ')}</p> : null}
                         {stale ? <p className="warn-text">초안을 만든 뒤 사진이 바뀌어 적용할 수 없습니다. 다시 생성하세요.</p> : null}
                         <Field wide label={`자막 초안 (${Array.from(d.caption).length}/${CAPTION_MAX_CHARS}자)`}>
                           <Input readOnly={!editing[p.photoId]} maxLength={CAPTION_MAX_CHARS} value={d.caption} onChange={(e) => mutate((pr) => editDraft(pr, p.photoId, { caption: e.target.value }).project)} />
@@ -367,8 +487,8 @@ export const PhotosTab: React.FC<TabProps & { projectId: string; setMsg: (m: str
                         {d.needsReview ? (
                           <Alert variant="warning">
                             <AlertDescription>
-                              <p>확인 필요: {d.reviewReason ?? '모델이 확신하지 못했습니다'}</p>
-                              <Check label="사진과 대조해 검토했음 (적용하려면 체크)" checked={!!reviewed[p.photoId]} onChange={(v) => setReviewed((x) => ({ ...x, [p.photoId]: v }))} />
+                              <p>주의: {d.reviewReason ?? '모델이 확신하지 못했습니다'}</p>
+                              <p className="text-xs">사진과 내용이 맞는지 확인한 뒤 ‘자막에 적용’을 누르세요.</p>
                             </AlertDescription>
                           </Alert>
                         ) : null}

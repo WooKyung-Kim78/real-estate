@@ -48,16 +48,40 @@ async function main() {
     process.exit(1);
   }
   // 렌더 모듈은 게시 가드를 통과한 뒤에만 불러온다 (Remotion 번들러는 무거움)
+  // 엔진: --engine 인자 → 환경 변수 RENDER_ENGINE → 기본 fast.
+  //   fast  : 글씨만 Chrome 이 정지 화면으로 그리고, 사진 움직임·합성은 sharp/FFmpeg (메모리가 적게 든다)
+  //   chrome: Chrome 으로 프레임마다 그림 (기존 방식)
+  // 엔진을 따로 지정하지 않았는데 fast 가 실패하면 chrome 으로 한 번 다시 렌더한다 (게시 검증 실패는 다시 시도하지 않는다).
+  const explicit = arg('engine');
+  const engine = explicit ?? process.env.RENDER_ENGINE ?? 'fast';
+  if (engine !== 'chrome' && engine !== 'fast') {
+    console.error('--engine(또는 RENDER_ENGINE)은 chrome 또는 fast 여야 합니다.');
+    process.exit(1);
+  }
   const { renderProject } = await import('../src/render/renderVideo');
+  const { renderProjectFast } = await import('../src/render/fastRender');
   let last = -1;
-  try {
-    await renderProject(project, mode, out, {
+  const started = Date.now();
+  const run = (which: 'chrome' | 'fast') =>
+    (which === 'fast' ? renderProjectFast : renderProject)(project, mode, out, {
       mediaDir,
+      log: (m: string) => console.log(`  · ${m}`),
       onProgress: (p) => {
         const pct = Math.floor(p * 10) * 10;
         if (pct !== last) console.log(`렌더링 ${pct}%`), (last = pct);
       },
     });
+  let used: 'chrome' | 'fast' = engine;
+  try {
+    try {
+      await run(engine);
+    } catch (e) {
+      if (e instanceof ExportBlockedError || explicit || engine !== 'fast') throw e;
+      console.error(`빠른 렌더가 실패해 기존 방식(chrome)으로 다시 렌더합니다: ${e instanceof Error ? e.message.split('\n')[0] : e}`);
+      used = 'chrome';
+      last = -1;
+      await run('chrome');
+    }
   } catch (e) {
     if (e instanceof ExportBlockedError) {
       console.error(e.message);
@@ -66,7 +90,7 @@ async function main() {
     throw e;
   }
   console.log(`\n완료: ${out}${plan.watermark ? `  (워터마크: ${plan.watermark})` : '  (게시용, 워터마크 없음)'}`);
-  console.log(`영상 길이 ${plan.storyboard.seconds.toFixed(1)}초`);
+  console.log(`영상 길이 ${plan.storyboard.seconds.toFixed(1)}초 · 렌더 엔진 ${used} · 걸린 시간 ${((Date.now() - started) / 1000).toFixed(1)}초`);
 }
 
 main().catch((e) => {

@@ -5,11 +5,18 @@ import http from 'node:http';
 import path from 'node:path';
 import { WORKFLOW_STATUSES, type PublicAiSettings, type SessionUser, type WorkflowStatus } from '../src/lib/app-types';
 import { invalidateApprovalIfChanged } from '../src/lib/approval';
+import { applyIntakeToProject } from '../src/lib/ai/intake';
+import { CaptionError } from '../src/lib/ai/types';
 import { planRender, type ExportMode } from '../src/lib/exportGuard';
-import { isUserMedia, USER_MEDIA_FILE_RE, USER_MEDIA_PREFIX, userMediaFile } from '../src/lib/media';
+import { isUserMedia, mediaMime, USER_MEDIA_FILE_RE, USER_MEDIA_PREFIX, userMediaFile } from '../src/lib/media';
 import { parseProject, ProjectSchema, type Project } from '../src/lib/schema';
 import { summarizeProject } from '../src/lib/projectSummary';
 import { AiService, errorBody, Semaphore } from './ai/service';
+import { createAiNetwork, type FetchLike } from './ai/network';
+import { YoutubeError, YoutubeService, readYoutubeConfig } from './youtube';
+import { NarrationService, wavSeconds, type PowerShellRunner } from './narration';
+import { narrationHash, sceneNarrationText } from '../src/lib/narration';
+import { MUSIC_FILE_RE, type AudioConfig } from '../src/lib/schema';
 import { validateCompatInput, type CompatConfig } from './ai/openaiCompat';
 import { buildRegistry, type ProviderRegistry } from './ai/registry';
 import { DbSettingsStore, patchSettings, readStoredCompat } from './ai/settings';
@@ -40,6 +47,12 @@ export interface AppConfig {
   aiMaxConcurrent?: number;
   renderConcurrency?: number;
   maxUserMediaBytes?: number;
+  /** 시험용: Google/YouTube 호출을 모의 처리한다 (없으면 사내망 PAC/프록시 설정을 따르는 실제 네트워크) */
+  youtubeFetch?: FetchLike;
+  /** 시험용: 음성 합성(OpenAI 호출·Windows 음성)을 모의 처리한다 */
+  ttsFetch?: FetchLike;
+  ttsRunner?: PowerShellRunner;
+  ttsPlatform?: NodeJS.Platform;
   log?: (msg: string) => void;
 }
 
@@ -49,6 +62,7 @@ export interface App {
   auth: AuthService;
   vault: KeyVault;
   repo: ProjectRepo;
+  youtube: YoutubeService;
   close(): Promise<void>;
 }
 
@@ -88,7 +102,7 @@ interface Job {
   createdAt: number;
 }
 
-const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.ico': 'image/x-icon', '.json': 'application/json; charset=utf-8', '.woff2': 'font/woff2', '.map': 'application/json' };
+const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.ico': 'image/x-icon', '.json': 'application/json; charset=utf-8', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf', '.map': 'application/json' };
 
 const defaultRunner =
   (root: string): RenderRunner =>
@@ -121,6 +135,19 @@ export async function createApp(cfg: AppConfig): Promise<App> {
   const auth = new AuthService(db, { hashParams: cfg.hashParams });
   const vault = new KeyVault(db, secret);
   const repo = new ProjectRepo(db);
+  const devRedirect = `http://127.0.0.1:${env.VITE_PORT ?? 5273}/api/youtube/callback`;
+  const net = createAiNetwork(env);
+  const yt = new YoutubeService({
+    db,
+    secret,
+    fetch: cfg.youtubeFetch ?? net.fetch,
+    config: readYoutubeConfig(env, { appOrigin, devRedirect }),
+    devRedirect,
+    log,
+  });
+  const narration = new NarrationService({ fetch: cfg.ttsFetch ?? net.fetch, run: cfg.ttsRunner, platform: cfg.ttsPlatform });
+  const musicDir = path.join(cfg.root, 'public', 'music');
+  const narrationBusy = new Set<string>();
   const aiLimiter = new Semaphore(cfg.aiMaxConcurrent ?? 4);
   const quota = cfg.maxUserMediaBytes ?? Number(env.MAX_USER_MEDIA_MB ?? 500) * 1024 * 1024;
   const runRender = cfg.runRender ?? defaultRunner(cfg.root);
@@ -325,7 +352,8 @@ export async function createApp(cfg: AppConfig): Promise<App> {
           return send(res, 200, publicAi(user));
         }
         if (parts[3] === 'consent' && method === 'POST') {
-          ctx.service.acknowledgeConsent(String((await readJson(req, 10_000)).provider ?? ''));
+          const b = await readJson(req, 10_000);
+          ctx.service.acknowledgeConsent(String(b.provider ?? ''), b.kind === 'text' ? 'text' : 'photo');
           return send(res, 200, publicAi(user));
         }
         if (parts[3] === 'test' && method === 'POST') return send(res, 200, await ctx.service.testConnection());
@@ -334,6 +362,63 @@ export async function createApp(cfg: AppConfig): Promise<App> {
         return send(res, r.status, r.body);
       }
       return apiError(res, 404, 'NOT_FOUND', '찾을 수 없습니다');
+    }
+
+    // ---- YouTube 채널 연결 (사용자별 OAuth) ----
+    if (parts[1] === 'youtube') {
+      try {
+        if (parts[2] === 'status' && method === 'GET') return send(res, 200, yt.status(user.id));
+        if (parts[2] === 'connect' && method === 'POST') return send(res, 200, yt.beginConnect(user.id));
+        if (parts[2] === 'disconnect' && method === 'POST') {
+          await yt.disconnect(user.id);
+          return send(res, 200, { ok: true });
+        }
+        if (parts[2] === 'callback' && method === 'GET') {
+          const back = (q: string) => void res.writeHead(302, { location: `/#/settings?youtube=${q}`, 'cache-control': 'no-store' }).end();
+          const code = url.searchParams.get('code');
+          const state = url.searchParams.get('state');
+          if (url.searchParams.get('error') || !code || !state) return back('error&reason=' + encodeURIComponent('연결이 취소되었거나 허용되지 않았습니다'));
+          try {
+            await yt.completeConnect(user.id, state, code);
+            return back('connected');
+          } catch (e) {
+            if (e instanceof YoutubeError) return back('error&reason=' + encodeURIComponent(e.message));
+            throw e;
+          }
+        }
+      } catch (e) {
+        if (e instanceof YoutubeError) return send(res, e.status, { error: { code: e.code, message: e.message } });
+        throw e;
+      }
+      return apiError(res, 404, 'NOT_FOUND', '찾을 수 없습니다');
+    }
+
+    // ---- 매물 메모 → 기초 데이터 초안 (저장하지 않는다. 사용자가 확인한 항목만 새 매물에 들어간다) ----
+    if (parts[1] === 'intake' && parts[2] === 'analyze' && method === 'POST') {
+      try {
+        const b = await readJson(req, 20_000);
+        if (typeof b.text !== 'string') return apiError(res, 400, 'BAD_REQUEST', '매물 메모를 입력하세요');
+        return send(res, 200, await aiFor(user).service.extractListing(b.text));
+      } catch (e) {
+        const r = errorBody(e);
+        return send(res, r.status, r.body);
+      }
+    }
+
+    // ---- 배경 음악·아나운서 음성 ----
+    if (parts[1] === 'music' && !parts[2] && method === 'GET') {
+      const labels: Record<string, string> = { 'bright-morning.wav': '밝은 아침 (내장 합성음)', 'calm-evening.wav': '차분한 저녁 (내장 합성음)' };
+      const files = fs.existsSync(musicDir) ? fs.readdirSync(musicDir).filter((f) => MUSIC_FILE_RE.test(f)).sort() : [];
+      return send(res, 200, { tracks: files.map((id) => ({ id, label: labels[id] ?? id })) });
+    }
+    if (parts[1] === 'narration' && parts[2] === 'voices' && method === 'GET') {
+      const consent = new DbSettingsStore(db, user.id, aiFor(user).registry).loadTtsConsent();
+      return send(res, 200, { voices: await narration.voices({ openaiKey: vault.has(user.id, 'openai') }), openaiConsent: consent?.provider === 'openai' });
+    }
+    if (parts[1] === 'narration' && parts[2] === 'consent' && method === 'POST') {
+      if ((await readJson(req, 10_000)).provider !== 'openai') return apiError(res, 400, 'BAD_REQUEST', '확인할 수 있는 공급자는 openai 뿐입니다');
+      new DbSettingsStore(db, user.id, aiFor(user).registry).saveTtsConsent({ provider: 'openai', acknowledgedAt: new Date().toISOString() });
+      return send(res, 200, { openaiConsent: true });
     }
 
     // ---- 샘플 ----
@@ -359,6 +444,19 @@ export async function createApp(cfg: AppConfig): Promise<App> {
           const latest = repo.list(user.id).at(0);
           const office = latest ? (repo.get(user.id, latest.id)?.project.office ?? {}) : {};
           project = ProjectSchema.parse({ listing: { listingId: 'L-' + crypto.randomBytes(4).toString('hex'), dealType: 'SALE', isTestData: false }, office });
+          // 메모 정리(AI) 결과 중 사용자가 확인해 체크한 항목만 적용한다 (허용 경로만, 스키마 재검증)
+          const it = b.intake;
+          if (it && typeof it === 'object') {
+            const m = (it as any).meta ?? {};
+            const applied = applyIntakeToProject(project, {
+              fields: Array.isArray((it as any).fields) ? (it as any).fields.slice(0, 40).map((f: any) => ({ path: String(f?.path ?? ''), value: f?.value })) : [],
+              photoFacts: Array.isArray((it as any).photoFacts) ? (it as any).photoFacts.slice(0, 20).map((f: any) => ({ space: String(f?.space ?? ''), text: String(f?.text ?? '') })) : [],
+              notes: Array.isArray((it as any).notes) ? (it as any).notes.slice(0, 12).map((n: any) => String(n ?? '')) : [],
+              meta: { provider: String(m.provider ?? '').slice(0, 40), model: String(m.model ?? '').slice(0, 100), analyzedAt: String(m.analyzedAt ?? new Date().toISOString()).slice(0, 40) },
+            });
+            if (!applied.project) return apiError(res, 400, 'BAD_INTAKE', applied.error ?? '적용할 수 없습니다');
+            project = applied.project;
+          }
         }
         const rec = repo.create(user.id, project, 'saved');
         return send(res, 201, { id: rec.id, project: rec.project, workflowStatus: rec.workflowStatus, updatedAt: rec.updatedAt });
@@ -384,6 +482,8 @@ export async function createApp(cfg: AppConfig): Promise<App> {
         return send(res, 200, { summary: repo.summary(user.id, id) });
       }
       if (!parts[3] && method === 'DELETE') {
+        // 이미 YouTube 에 올린 영상이 남아 있으면 기록을 잃지 않도록 먼저 영상을 삭제하게 한다
+        if (yt.hasLiveUploads(user.id, id)) return apiError(res, 409, 'YOUTUBE_LIVE', 'YouTube 에 올린 영상이 남아 있습니다. 먼저 ‘영상 삭제’로 YouTube 에서 지운 뒤 영구 삭제하세요');
         const r = repo.purge(user.id, id);
         if (!r.ok) return apiError(res, r.reason === 'NOT_DELETED' ? 409 : 404, r.reason ?? 'NOT_FOUND', r.reason === 'NOT_DELETED' ? '먼저 삭제 상태로 옮긴 매물만 영구 삭제할 수 있습니다' : '매물을 찾을 수 없습니다');
         for (const f of r.orphanFiles) fs.rmSync(path.join(userDir(user.id, 'media'), f), { force: true });
@@ -433,11 +533,82 @@ export async function createApp(cfg: AppConfig): Promise<App> {
           job.status = 'running';
           const r = await runRender({ projectFile, mode, outFile, mediaDir: userDir(user.id, 'media'), onProgress: (p) => (job.progress = p) });
           fs.rmSync(projectFile, { force: true });
-          if (r.ok) Object.assign(job, { status: 'done', progress: 1, file: outName });
-          else Object.assign(job, { status: 'failed', error: r.message });
+          if (r.ok) {
+            // 게시용 렌더는 만든 시점의 승인 대상 버전을 기록한다 (YouTube 업로드는 현재 버전과 같은 렌더만 허용)
+            yt.recordRender(user.id, id, outName, plan.effectiveMode, rec.project);
+            Object.assign(job, { status: 'done', progress: 1, file: outName });
+          } else Object.assign(job, { status: 'failed', error: r.message });
         });
         pump();
         return send(res, 202, { jobId: job.id });
+      }
+      // ---- 아나운서 음성 만들기 (장면별 낭독문을 미리 합성해 저장. 렌더·미리보기에서는 합성하지 않는다) ----
+      if (parts[3] === 'narration' && !parts[4] && method === 'POST') {
+        try {
+          const b = await readJson(req, 10_000);
+          const voice = typeof b.voice === 'string' ? b.voice : '';
+          const list = await narration.voices({ openaiKey: vault.has(user.id, 'openai') });
+          const v = list.find((x) => x.id === voice);
+          if (!v) return apiError(res, 400, 'BAD_VOICE', '선택할 수 없는 목소리입니다');
+          if (!v.available) return apiError(res, 409, 'VOICE_UNAVAILABLE', v.note);
+          if (v.provider === 'openai' && new DbSettingsStore(db, user.id, aiFor(user).registry).loadTtsConsent()?.provider !== 'openai') throw new CaptionError('TEXT_CONSENT_REQUIRED', undefined, '낭독문(주소·금액 포함)을 OpenAI 에 보내기 전에 확인이 필요합니다');
+          if (narrationBusy.has(user.id)) return apiError(res, 429, 'BUSY', '음성을 만드는 중입니다. 끝난 뒤 다시 시도하세요');
+          narrationBusy.add(user.id);
+          try {
+            const mediaDir = userDir(user.id, 'media');
+            const texts = [...new Set(planRender(rec.project, 'review').storyboard.scenes.map((s) => sceneNarrationText(s, rec.project)).filter(Boolean))].slice(0, 40);
+            const prior = new Map(rec.project.audio.narration.voice === voice ? rec.project.audio.narration.clips.map((c) => [c.textHash, c]) : []);
+            const clips: AudioConfig['narration']['clips'] = [];
+            const key = vault.get(user.id, 'openai');
+            let used = fs.readdirSync(mediaDir).reduce((n, f) => n + fs.statSync(path.join(mediaDir, f)).size, 0);
+            for (const text of texts) {
+              const h = narrationHash(text, voice);
+              const had = prior.get(h);
+              if (had && isUserMedia(had.src) && fs.existsSync(path.join(mediaDir, userMediaFile(had.src)))) {
+                clips.push(had);
+                continue;
+              }
+              const wav = await narration.synthesize(voice, text, { apiKey: key });
+              const seconds = wavSeconds(wav);
+              if (!seconds || seconds <= 0) throw new CaptionError('INVALID_RESPONSE', 'tts-duration', '음성 길이를 알 수 없습니다');
+              const file = `${crypto.createHash('sha256').update(wav).digest('hex').slice(0, 32)}.wav`;
+              const target = path.join(mediaDir, file);
+              if (!fs.existsSync(target)) {
+                if (used + wav.length > quota) return apiError(res, 413, 'QUOTA_EXCEEDED', '저장 용량을 초과했습니다. 사용하지 않는 매물을 영구 삭제해 공간을 확보하세요');
+                fs.writeFileSync(target, wav);
+                used += wav.length;
+              }
+              clips.push({ textHash: h, src: `${USER_MEDIA_PREFIX}${file}`, seconds: Math.round(seconds * 100) / 100 });
+            }
+            const next: AudioConfig['narration'] = { enabled: true, voice, generatedAt: new Date().toISOString(), clips };
+            repo.save(user.id, id, { ...rec.project, audio: { ...rec.project.audio, narration: next } });
+            log(`[narration] 음성 생성 user=${user.id} project=${id} voice=${v.provider} clips=${clips.length}`);
+            return send(res, 200, { narration: next, scenes: texts.length });
+          } finally {
+            narrationBusy.delete(user.id);
+          }
+        } catch (e) {
+          const r = errorBody(e);
+          return send(res, r.status, r.body);
+        }
+      }
+
+      // ---- YouTube 게시 (승인된 게시용 렌더만, 항상 비공개) ----
+      if (parts[3] === 'youtube') {
+        const ctx = { deleted: rec.workflowStatus === 'deleted', fileExists: (f: string) => OUT_FILE_RE.test(f) && fs.existsSync(path.join(userDir(user.id, 'out'), f)), filePath: (f: string) => path.join(userDir(user.id, 'out'), f) };
+        try {
+          if (!parts[4] && method === 'GET') return send(res, 200, yt.projectState(user.id, id, rec.project, ctx));
+          if (parts[4] === 'upload' && method === 'POST') {
+            if ((await readJson(req, 10_000)).confirm !== true) return apiError(res, 400, 'CONFIRM_REQUIRED', '업로드 확인이 필요합니다');
+            return send(res, 202, { upload: yt.startUpload(user.id, id, rec.project, ctx) });
+          }
+          if (parts[4] && parts[5] === 'private' && method === 'POST') return send(res, 200, { upload: await yt.makePrivate(user.id, id, parts[4], rec.project) });
+          if (parts[4] && !parts[5] && method === 'DELETE') return send(res, 200, { upload: await yt.remove(user.id, id, parts[4], rec.project) });
+        } catch (e) {
+          if (e instanceof YoutubeError) return send(res, e.status, { error: { code: e.code, message: e.message }, ...(e.blockers ? { blockers: e.blockers } : {}) });
+          throw e;
+        }
+        return apiError(res, 404, 'NOT_FOUND', '찾을 수 없습니다');
       }
       return apiError(res, 404, 'NOT_FOUND', '찾을 수 없습니다');
     }
@@ -455,7 +626,7 @@ export async function createApp(cfg: AppConfig): Promise<App> {
       const ok = parts[1] === 'media' ? USER_MEDIA_FILE_RE.test(name) : OUT_FILE_RE.test(name);
       const f = ok ? path.join(userDir(user.id, parts[1] === 'media' ? 'media' : 'out'), name) : '';
       if (!ok || !fs.existsSync(f)) return apiError(res, 404, 'NOT_FOUND', '파일이 없습니다');
-      return serveFile(req, res, f, parts[1] === 'media' ? (/\.png$/i.test(name) ? 'image/png' : 'image/jpeg') : 'video/mp4', { 'cache-control': 'private, max-age=3600' });
+      return serveFile(req, res, f, parts[1] === 'media' ? mediaMime(name) : 'video/mp4', { 'cache-control': 'private, max-age=3600' });
     }
 
     return apiError(res, 404, 'NOT_FOUND', '찾을 수 없습니다');
@@ -510,6 +681,7 @@ export async function createApp(cfg: AppConfig): Promise<App> {
     auth,
     vault,
     repo,
+    youtube: yt,
     close: () =>
       new Promise<void>((resolve) => {
         clearInterval(purgeTimer);

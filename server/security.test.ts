@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { AuthError, AuthService } from './auth';
 import { openDb } from './db';
+import { csrfOk } from './http';
 import { hashPassword, verifyPassword } from './password';
 import { KeyVault, decryptSecret, encryptSecret, loadAppSecret, validateApiKeyInput } from './vault';
 
@@ -25,6 +26,22 @@ const code = async (p: Promise<unknown>) => {
     return (e as AuthError).code ?? `other:${(e as Error).message}`;
   }
 };
+
+describe('CSRF Origin 검사', () => {
+  const req = (host: string, origin: string) => ({ headers: { 'x-requested-with': 'fetch', host, origin } }) as never;
+  const dev = { production: false, trustProxy: false, cookieSecure: false };
+
+  it('개발: Vite 프록시가 Host 를 바꿔도 루프백 출처는 허용하고 외부 출처는 거부한다', () => {
+    expect(csrfOk(req('127.0.0.1:8787', 'http://127.0.0.1:5273'), dev)).toBe(true);
+    expect(csrfOk(req('127.0.0.1:8787', 'https://evil.example'), dev)).toBe(false);
+  });
+
+  it('운영: 루프백 예외 없이 Host 또는 APP_ORIGIN 과 같은 출처만 허용한다', () => {
+    const prod = { ...dev, production: true, appOrigin: 'https://shorts.example.com' };
+    expect(csrfOk(req('shorts.example.com', 'https://shorts.example.com'), prod)).toBe(true);
+    expect(csrfOk(req('shorts.example.com', 'http://127.0.0.1:5273'), prod)).toBe(false);
+  });
+});
 
 describe('비밀번호 해시', () => {
   it('솔트가 달라 같은 비밀번호도 해시가 다르고, 검증은 정확히 통과·실패한다', async () => {

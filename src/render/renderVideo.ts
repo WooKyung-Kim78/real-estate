@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { bundle } from '@remotion/bundler';
 import { renderMedia, selectComposition } from '@remotion/renderer';
 import { planRender, ExportBlockedError, type ExportMode, type RenderPlan } from '../lib/exportGuard';
-import { USER_MEDIA_FILE_RE } from '../lib/media';
+import { mediaMime, USER_MEDIA_FILE_RE, isUserMedia, userMediaFile } from '../lib/media';
 import type { Project } from '../lib/schema';
 import { COMPOSITION_ID } from '../remotion/constants';
 
@@ -53,7 +53,7 @@ export async function startMediaServer(dir: string): Promise<{ baseUrl: string; 
     if (!USER_MEDIA_FILE_RE.test(name)) return void res.writeHead(404).end();
     const file = path.join(dir, name);
     if (!fs.existsSync(file)) return void res.writeHead(404).end();
-    res.writeHead(200, { 'content-type': /\.png$/i.test(name) ? 'image/png' : 'image/jpeg', 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
+    res.writeHead(200, { 'content-type': mediaMime(name), 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
     fs.createReadStream(file).pipe(res);
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -61,12 +61,35 @@ export async function startMediaServer(dir: string): Promise<{ baseUrl: string; 
   return { baseUrl: `http://127.0.0.1:${port}`, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
 }
 
+/**
+ * 렌더 직전에 소리 설정을 점검한다: 음악 파일이나 음성 클립 파일이 없으면 그 소리만 빼고 렌더한다 (파일이 없어 렌더가 실패하지 않게).
+ * 렌더 과정에서는 음성 합성 API 를 호출하지 않으며, 미리 만들어 저장한 클립만 쓴다.
+ */
+export function sanitizeAudioForRender(project: Project, opts: { root?: string; mediaDir?: string }): { project: Project; notes: string[] } {
+  const notes: string[] = [];
+  const root = opts.root ?? process.cwd();
+  let audio = project.audio;
+  if (audio.music.id && !fs.existsSync(path.join(root, 'public', 'music', audio.music.id))) {
+    notes.push(`배경 음악 파일(public/music/${audio.music.id})이 없어 음악 없이 렌더합니다`);
+    audio = { ...audio, music: { ...audio.music, id: null } };
+  }
+  if (audio.narration.enabled) {
+    const clips = audio.narration.clips.filter((c) => isUserMedia(c.src) && !!opts.mediaDir && fs.existsSync(path.join(opts.mediaDir, userMediaFile(c.src))));
+    if (clips.length !== audio.narration.clips.length) {
+      notes.push('음성 파일이 없는 장면은 음성 없이 렌더합니다');
+      audio = { ...audio, narration: { ...audio.narration, clips } };
+    }
+  }
+  return { project: audio === project.audio ? project : { ...project, audio }, notes };
+}
+
 export async function renderProject(
-  project: Project,
+  rawProject: Project,
   mode: ExportMode,
   outFile: string,
-  opts: { root?: string; onProgress?: (p: number) => void; now?: Date; mediaDir?: string } = {},
+  opts: { root?: string; onProgress?: (p: number) => void; now?: Date; mediaDir?: string; log?: (message: string) => void } = {},
 ): Promise<RenderOutput> {
+  const { project } = sanitizeAudioForRender(rawProject, opts);
   const plan = planRender(project, mode, { now: opts.now ?? new Date() });
   if (!plan.allowed) throw new ExportBlockedError(plan);
   fs.mkdirSync(path.dirname(outFile), { recursive: true });
@@ -81,9 +104,10 @@ export async function renderProject(
       serveUrl,
       browserExecutable,
       codec: 'h264',
+      audioCodec: 'aac',
       outputLocation: outFile,
       inputProps,
-      muted: true,
+      muted: false,
       pixelFormat: 'yuv420p',
       crf: 20,
       onProgress: ({ progress }) => opts.onProgress?.(progress),

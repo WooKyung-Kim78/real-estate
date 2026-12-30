@@ -5,6 +5,7 @@ import { WORKFLOW_LABEL, type ProjectCounts, type ProjectSummary, type WorkflowS
 import { photoUrl } from '../../lib/media';
 import { api } from '../api';
 import { WorkflowSelect } from '../components/status';
+import { useNewListing } from '../components/NewListingDialog';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../components/ui/alert-dialog';
 import { Alert, AlertDescription, AlertTitle } from '../components/ui/alert';
 import { Badge } from '../components/ui/badge';
@@ -49,6 +50,7 @@ export const ListingsPage: React.FC = () => {
   const [purgeTarget, setPurgeTarget] = React.useState<ProjectSummary | null>(null);
   const [purging, setPurging] = React.useState(false);
   const { create, busy: creating } = useCreateProject();
+  const { open: openNewListing } = useNewListing();
   const seq = React.useRef(0);
 
   const load = React.useCallback(async (f: Filter, opts?: { silent?: boolean }) => {
@@ -135,8 +137,8 @@ export const ListingsPage: React.FC = () => {
   );
 
   const NewButton = (
-    <Button onClick={() => void create()} disabled={creating}>
-      {creating ? <Loader2Icon className="animate-spin" /> : <PlusIcon />} 새 매물
+    <Button onClick={openNewListing}>
+      <PlusIcon /> 새 매물
     </Button>
   );
 

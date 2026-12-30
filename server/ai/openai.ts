@@ -1,4 +1,4 @@
-import { CAPTION_INSTRUCTIONS, CAPTION_JSON_SCHEMA } from '../../src/lib/ai/instructions';
+import { captionTask } from '../../src/lib/ai/instructions';
 import { CaptionError, type VisionCaptionInput, type VisionCaptionProvider } from '../../src/lib/ai/types';
 import { toNetworkError } from './network';
 
@@ -14,23 +14,16 @@ export const OPENAI_DEFAULT_MODEL = 'gpt-5.4-mini';
 type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 
 export function buildOpenAiRequest(input: VisionCaptionInput): Record<string, unknown> {
-  const dataUrl = `data:${input.image.mimeType};base64,${Buffer.from(input.image.bytes).toString('base64')}`;
-  const label = input.spaceLabel ? `사용자가 확인한 공간 라벨: ${input.spaceLabel}` : '공간 라벨 없음';
+  const t = input.task ?? captionTask(input);
+  const content: Record<string, unknown>[] = [{ type: 'input_text', text: t.userText }];
+  if (input.image) content.push({ type: 'input_image', image_url: `data:${input.image.mimeType};base64,${Buffer.from(input.image.bytes).toString('base64')}` });
   return {
     model: input.model,
     store: false,
-    instructions: CAPTION_INSTRUCTIONS,
-    input: [
-      {
-        role: 'user',
-        content: [
-          { type: 'input_text', text: `${label}\n이 사진 1장의 자막 초안을 작성하세요.` },
-          { type: 'input_image', image_url: dataUrl },
-        ],
-      },
-    ],
-    text: { format: { type: 'json_schema', name: 'photo_caption', strict: true, schema: CAPTION_JSON_SCHEMA } },
-    max_output_tokens: 1500,
+    instructions: t.instructions,
+    input: [{ role: 'user', content }],
+    text: { format: { type: 'json_schema', name: t.name, strict: true, schema: t.schema } },
+    max_output_tokens: t.maxOutputTokens ?? 1500,
   };
 }
 

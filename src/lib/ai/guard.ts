@@ -23,16 +23,30 @@ export function aiSendEligibility(photo: Photo): SendEligibility {
   return { ok: false, reason: '개인정보 검토가 끝나지 않았습니다' };
 }
 
-export function parseModelJson(raw: string): PhotoCaptionResult {
+/** 모델이 코드 펜스나 설명 문장으로 감싸 보낸 JSON 도 읽는다. 실패하면 INVALID_RESPONSE. */
+export function parseJsonText(raw: string): unknown {
   let text = raw.trim();
   const fence = text.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/);
   if (fence) text = fence[1];
-  let json: unknown;
   try {
-    json = JSON.parse(text);
+    return JSON.parse(text);
   } catch {
+    // 앞뒤에 설명이 붙은 경우: 첫 ‘{’ 부터 마지막 ‘}’ 까지를 다시 시도한다
+    const a = text.indexOf('{');
+    const b = text.lastIndexOf('}');
+    if (a >= 0 && b > a) {
+      try {
+        return JSON.parse(text.slice(a, b + 1));
+      } catch {
+        /* 아래에서 오류 */
+      }
+    }
     throw new CaptionError('INVALID_RESPONSE', 'json-parse');
   }
+}
+
+export function parseModelJson(raw: string): PhotoCaptionResult {
+  const json = parseJsonText(raw);
   const r = PhotoCaptionResultSchema.safeParse(json);
   if (!r.success) throw new CaptionError('INVALID_RESPONSE', `zod: ${r.error.issues.map((i) => i.path.join('.') || '(root)').join(',')}`);
   return r.data;
@@ -46,8 +60,14 @@ export function guardCaptionResult(r: PhotoCaptionResult): PhotoCaptionResult {
   return { ...r, needsReview: true, reviewReason: r.reviewReason ?? '사진만으로 확인할 수 없는 정보(면적·방향·수리·채광·옵션·가격 등)가 포함되었을 수 있습니다' };
 }
 
-export function makeDraft(r: PhotoCaptionResult, meta: { provider: string; model: string; imageVersion: string; now: Date }): AiDraft {
-  return { ...guardCaptionResult(r), provider: meta.provider, model: meta.model, imageVersion: meta.imageVersion, generatedAt: meta.now.toISOString(), edited: false };
+export function makeDraft(r: PhotoCaptionResult, meta: { provider: string; model: string; imageVersion: string; now: Date; allowedFacts?: string[] }): AiDraft {
+  // 제공한 목록에 있는 문장만 ‘메모에서 가져온 사실’로 인정한다 (모델이 지어낸 문장은 버린다)
+  const allowed = new Set(meta.allowedFacts ?? []);
+  const used = r.noteFactsUsed.filter((f) => allowed.has(f));
+  let g = guardCaptionResult({ ...r, noteFactsUsed: used });
+  // 메모 정보는 사진으로 확인된 사실이 아니므로 사람이 확인한 뒤에만 적용하게 한다
+  if (used.length && !g.needsReview) g = { ...g, needsReview: true, reviewReason: '중개사 메모 정보가 포함되어 있습니다. 메모 내용이 사실인지 확인하세요' };
+  return { ...g, provider: meta.provider, model: meta.model, imageVersion: meta.imageVersion, generatedAt: meta.now.toISOString(), edited: false };
 }
 
 const mapPhoto = (p: Project, photoId: string, fn: (x: Photo) => Photo): Project => ({ ...p, photos: p.photos.map((x) => (x.photoId === photoId ? fn(x) : x)) });
@@ -98,15 +118,69 @@ export function applyDraftToCaption(
   return { project: mapPhoto(project, photoId, (x) => ({ ...x, caption, ai: { ...x.ai, captionSource: 'ai' } })) };
 }
 
-/** 일괄 생성 대상: 자막·설명·초안이 모두 없고 외부 전송 조건을 충족하는 사진 (최대 max 장) */
+/** 일괄 분석 대상: 외부 전송 조건을 충족하고, 초안이 없으며, (자막·설명이 없거나 공간 라벨이 정해지지 않은) 사진 (최대 max 장) */
 export function selectBatchTargets(photos: Photo[], max = 10): { ids: string[]; skipped: { photoId: string; reason: string }[] } {
   const ids: string[] = [];
   const skipped: { photoId: string; reason: string }[] = [];
   for (const p of [...photos].sort((a, b) => a.order - b.order)) {
-    if (p.caption.trim() || p.description.trim() || p.ai.draft) continue;
+    const hasText = !!(p.caption.trim() || p.description.trim());
+    if (p.ai.draft || (hasText && p.spaceLabel !== '기타 실내')) continue;
     const e = aiSendEligibility(p);
     if (!e.ok) skipped.push({ photoId: p.photoId, reason: e.reason });
     else if (ids.length < max) ids.push(p.photoId);
   }
   return { ids, skipped };
+}
+
+export type ApplyLabelError = 'NO_DRAFT' | 'DRAFT_STALE' | 'NO_LABEL' | 'EXISTING_LABEL';
+
+/**
+ * ‘AI 라벨 적용’: 사용자가 눌렀을 때만 photo.spaceLabel 을 바꾼다. 이미 사용자가 정한 라벨(기타 실내가 아닌 값)은 덮어쓰지 않는다.
+ * 라벨이 바뀌면 사진 버전 해시가 달라져 기존 승인이 무효가 되므로 호출 측에서 invalidateApprovalIfChanged 를 적용한다.
+ */
+export function applyDraftLabel(project: Project, photoId: string, opts: { overwriteExisting?: boolean } = {}): { project: Project; error?: ApplyLabelError } {
+  const photo = project.photos.find((p) => p.photoId === photoId);
+  const draft = photo?.ai.draft;
+  if (!photo || !draft) return { project, error: 'NO_DRAFT' };
+  if (draft.imageVersion !== imageVersionOf(photo)) return { project, error: 'DRAFT_STALE' };
+  if (!draft.spaceLabel) return { project, error: 'NO_LABEL' };
+  if (photo.spaceLabel !== '기타 실내' && photo.spaceLabel !== draft.spaceLabel && !opts.overwriteExisting) return { project, error: 'EXISTING_LABEL' };
+  return { project: mapPhoto(project, photoId, (x) => ({ ...x, spaceLabel: draft.spaceLabel! })) };
+}
+
+export interface BulkApplySummary {
+  labels: number;
+  captions: number;
+  needsReview: number;
+  existing: number;
+  failed: number;
+}
+
+/**
+ * ‘AI 초안 일괄 적용’(사용자가 버튼을 눌렀을 때만): 최신 초안이 있는 사진에 대해
+ * 라벨이 정해지지 않았으면 AI 라벨을, 자막이 비어 있고 ‘확인 필요’가 아닌 초안이면 AI 자막을 적용한다.
+ * 직접 쓴 자막·정한 라벨은 덮어쓰지 않고, ‘확인 필요’ 초안은 건드리지 않아 사진별로 검토하게 한다.
+ */
+export function applyAllDrafts(project: Project, opts: { includeNeedsReview?: boolean } = {}): { project: Project; summary: BulkApplySummary } {
+  const summary: BulkApplySummary = { labels: 0, captions: 0, needsReview: 0, existing: 0, failed: 0 };
+  let cur = project;
+  for (const p of [...project.photos].sort((a, b) => a.order - b.order)) {
+    if (!p.ai.draft || p.ai.draft.imageVersion !== imageVersionOf(p)) continue;
+    const lab = applyDraftLabel(cur, p.photoId);
+    if (!lab.error) {
+      cur = lab.project;
+      summary.labels++;
+    }
+    if (p.ai.draft.needsReview && !opts.includeNeedsReview) {
+      summary.needsReview++;
+      continue;
+    }
+    const cap = applyDraftToCaption(cur, p.photoId, { reviewConfirmed: !!opts.includeNeedsReview });
+    if (!cap.error) {
+      cur = cap.project;
+      summary.captions++;
+    } else if (cap.error === 'EXISTING_CAPTION') summary.existing++;
+    else summary.failed++;
+  }
+  return { project: cur, summary };
 }

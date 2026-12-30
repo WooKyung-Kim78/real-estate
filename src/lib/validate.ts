@@ -4,6 +4,7 @@ import { buildComparisonCards, computeResults } from './compare/cards';
 import { daysBetween, isValidDate } from './format';
 import type { CompareResult } from './compare/engine';
 import { parseAllowedExternalUrl } from './links';
+import { areaWord, profileOf, PROPERTY_LABEL } from './property';
 import type { Project } from './schema';
 
 /**
@@ -35,8 +36,16 @@ export function validateListingForExport(project: Project, opts: { now?: Date } 
   const warn = (code: string, message: string, field?: string, manualReview = false) => warnings.push({ code, message, field, manualReview });
   const { listing: l, office, photos, comparison } = project;
 
-  // 지원 범위
-  if (l.propertyType !== 'APARTMENT') err('UNSUPPORTED_PROPERTY_TYPE', '이번 버전은 아파트만 지원합니다 (오피스텔·상가·토지 등 미지원)', 'listing.propertyType');
+  // 지원 범위: 유형별 규칙은 고시 제5조(토지)·제6조(건축물) 기준(src/lib/property.ts). 앱이 구분하지 못하는 예외는 수동 검토로 남긴다
+  if (l.propertyType !== 'APARTMENT')
+    warn(
+      'PROPERTY_TYPE_MANUAL_REVIEW',
+      `매물 유형이 ‘${PROPERTY_LABEL[l.propertyType]}’입니다. 고시 제${l.propertyType === 'LAND' ? '5' : '6'}조 기준으로 필수 항목을 검증했지만, ${
+        l.propertyType === 'OTHER' ? '입목·공장재단·광업재단 등 유형별 표시사항(입목내역 등)' : '단독주택 여부, 건축법상 용도 분류 등 앱이 구분하지 못하는 예외'
+      }는 확인하지 못했습니다. 담당 개업공인중개사가 직접 확인해야 합니다 (수동 검토 필요)`,
+      'listing.propertyType',
+      true,
+    );
   if (l.engagement === 'DIRECT_DEAL') err('UNSUPPORTED_DIRECT_DEAL', '직거래는 지원하지 않습니다. 개업공인중개사가 의뢰받은 매물만 가능합니다', 'listing.engagement');
   if (l.isTestData) err('TEST_DATA', '테스트 데이터는 승인과 무관하게 게시용으로 내보낼 수 없습니다 (‘테스트용 · 게시 금지’)', 'listing.isTestData');
 
@@ -121,17 +130,23 @@ type Warn = (code: string, message: string, field?: string, manualReview?: boole
 function validateListingFields(project: Project, err: Err, warn: Warn) {
   const l = project.listing;
   const loc = l.location;
+  const prof = profileOf(l.propertyType);
+  const typeWord = PROPERTY_LABEL[l.propertyType];
   if (blank(loc.sigungu) || blank(loc.legalDong)) err('LOCATION_REGION', '소재지(시군구·법정동)가 없습니다', 'listing.location');
-  if (blank(loc.complexName)) err('LOCATION_COMPLEX', '단지명이 없습니다', 'listing.location.complexName');
+  if (prof.complexName && blank(loc.complexName)) err('LOCATION_COMPLEX', l.propertyType === 'APARTMENT' ? '단지명이 없습니다' : '단지·건물명이 없습니다', 'listing.location.complexName');
   if (loc.exception.applied) {
     if (blank(loc.exception.reason)) err('LOCATION_EXCEPTION_REASON', '소재지 표기 예외를 적용하려면 사유를 기록해야 합니다', 'listing.location.exception');
     warn('LOCATION_EXCEPTION', '소재지(지번·건물 동) 표기 예외를 적용했습니다. 고시상 예외 요건을 담당자가 직접 확인하세요', 'listing.location.exception', true);
   } else {
-    if (blank(loc.jibun)) err('LOCATION_JIBUN', '아파트 소재지에는 지번이 필요합니다 (예외 적용 시 사유 기록)', 'listing.location.jibun');
-    if (blank(loc.buildingDong)) err('LOCATION_DONG', '아파트 소재지에는 건물의 동 표기가 필요합니다 (예외 적용 시 사유 기록)', 'listing.location.buildingDong');
+    if (prof.jibun && blank(loc.jibun)) err('LOCATION_JIBUN', `${typeWord} 소재지에는 지번이 필요합니다 (예외 적용 시 사유 기록)`, 'listing.location.jibun');
+    if (prof.buildingDong && blank(loc.buildingDong))
+      err('LOCATION_DONG', `${typeWord} 소재지에는 건물의 동 표기가 필요합니다. 동 구분이 없는 건물이면 예외 적용 + 사유 기록`, 'listing.location.buildingDong');
   }
 
-  if (!posNum(l.exclusiveAreaM2)) err('AREA_MISSING', '전용면적(㎡)이 없거나 0 이하입니다', 'listing.exclusiveAreaM2');
+  if (prof.landCategory && blank(l.landCategory)) err('LAND_CATEGORY', '토지의 지목(토지대장 기준)이 없습니다', 'listing.landCategory');
+  if (prof.buildingUse && blank(l.buildingUse)) err('BUILDING_USE', '건축물 용도(근린생활시설·판매시설 등, 건축법 시행령 별표 1)가 없습니다', 'listing.buildingUse');
+
+  if (!posNum(l.exclusiveAreaM2)) err('AREA_MISSING', `${areaWord(l.propertyType)}(㎡)이 없거나 0 이하입니다`, 'listing.exclusiveAreaM2');
 
   const f = { sale: l.salePriceManwon, jeonse: l.jeonseDepositManwon, dep: l.monthlyDepositManwon, rent: l.monthlyRentManwon };
   if (l.dealType === 'SALE') {
@@ -146,20 +161,24 @@ function validateListingFields(project: Project, err: Err, warn: Warn) {
     if (f.sale !== undefined || f.jeonse !== undefined) err('PRICE_FIELD_MISMATCH', '월세 매물에 매매가·전세보증금 필드가 입력되어 있습니다', 'listing');
   }
 
-  // 층 (시행령: 총 층수 / 고시: 해당 층수, 의뢰인 요청 시 저·중·고 대체)
+  // 층 (시행령: 총 층수 / 고시: 해당 층수, 의뢰인 요청 시 저·중·고 대체) — 건물이 있는 유형만
   const fl = l.floor;
-  if (!posInt(fl.totalFloors)) err('FLOOR_TOTAL', '건축물 총 층수가 없습니다', 'listing.floor.totalFloors');
-  if (fl.exception.applied) {
-    if (blank(fl.exception.reason)) err('FLOOR_EXCEPTION_REASON', '해당 층 표기 예외를 적용하려면 사유(의뢰인 요청 등)를 기록해야 합니다', 'listing.floor.exception');
-    if (!fl.band) err('FLOOR_BAND', '해당 층을 저·중·고층으로 대체하려면 구분을 선택해야 합니다', 'listing.floor.band');
-    warn('FLOOR_EXCEPTION', '해당 층을 저·중·고층으로 대체했습니다. 예외 요건을 담당자가 확인하세요', 'listing.floor.exception', true);
-  } else if (typeof fl.currentFloor !== 'number' || !Number.isInteger(fl.currentFloor) || fl.currentFloor === 0)
-    err('FLOOR_CURRENT', '해당 층이 없습니다 (의뢰인이 원하지 않는 경우 예외 적용 + 사유 기록)', 'listing.floor.currentFloor');
-  else if (posInt(fl.totalFloors) && fl.currentFloor > fl.totalFloors) err('FLOOR_RANGE', '해당 층이 총 층수보다 큽니다', 'listing.floor');
+  if (prof.floors) {
+    if (!posInt(fl.totalFloors)) err('FLOOR_TOTAL', '건축물 총 층수가 없습니다', 'listing.floor.totalFloors');
+    if (fl.exception.applied) {
+      if (blank(fl.exception.reason)) err('FLOOR_EXCEPTION_REASON', '해당 층 표기 예외를 적용하려면 사유(의뢰인 요청 등)를 기록해야 합니다', 'listing.floor.exception');
+      if (!fl.band) err('FLOOR_BAND', '해당 층을 저·중·고층으로 대체하려면 구분을 선택해야 합니다', 'listing.floor.band');
+      warn('FLOOR_EXCEPTION', '해당 층을 저·중·고층으로 대체했습니다. 예외 요건을 담당자가 확인하세요', 'listing.floor.exception', true);
+    } else if (typeof fl.currentFloor !== 'number' || !Number.isInteger(fl.currentFloor) || fl.currentFloor === 0)
+      err('FLOOR_CURRENT', '해당 층이 없습니다 (의뢰인이 원하지 않는 경우 예외 적용 + 사유 기록)', 'listing.floor.currentFloor');
+    else if (posInt(fl.totalFloors) && fl.currentFloor > fl.totalFloors) err('FLOOR_RANGE', '해당 층이 총 층수보다 큽니다', 'listing.floor');
+  }
 
-  // 입주가능일
+  // 입주가능일 (제7호: 건축물만)
   const mi = l.moveIn;
-  if (mi.type === 'DATE') {
+  if (!prof.moveIn) {
+    // 토지·기타는 입주가능일을 요구하지 않는다
+  } else if (mi.type === 'DATE') {
     if (!isValidDate(mi.date)) err('MOVE_IN_DATE', '입주가능일 날짜가 올바르지 않습니다', 'listing.moveIn.date');
   } else if (mi.type === 'IMMEDIATE') {
     if (!mi.immediateConfirmed) err('MOVE_IN_IMMEDIATE_UNCONFIRMED', '‘즉시입주’는 실제 입주 가능 여부를 확인한 경우에만 표시할 수 있습니다', 'listing.moveIn');
@@ -168,23 +187,28 @@ function validateListingFields(project: Project, err: Err, warn: Warn) {
     else warn('MOVE_IN_PERIOD', '초·중·하순 표시는 당사자 합의로 조정 가능한 경우에만 쓸 수 있습니다. 확인하세요', 'listing.moveIn', true);
   } else err('MOVE_IN_UNKNOWN', '입주가능일이 확인되지 않았습니다', 'listing.moveIn');
 
-  if (!posInt(l.rooms)) err('ROOMS', '방 수가 없거나 올바르지 않습니다', 'listing.rooms');
-  if (!posInt(l.bathrooms)) err('BATHROOMS', '욕실 수가 없거나 올바르지 않습니다', 'listing.bathrooms');
-  if (!isValidDate(l.useApprovalDate)) err('USE_APPROVAL_DATE', '사용승인일(사용검사·준공 등)이 없거나 형식이 올바르지 않습니다', 'listing.useApprovalDate');
+  if (prof.rooms && !posInt(l.rooms)) err('ROOMS', '방 수가 없거나 올바르지 않습니다', 'listing.rooms');
+  if (prof.bathrooms && !posInt(l.bathrooms)) err('BATHROOMS', '욕실 수가 없거나 올바르지 않습니다', 'listing.bathrooms');
+  if (prof.useApprovalDate && !isValidDate(l.useApprovalDate)) err('USE_APPROVAL_DATE', '사용승인일(사용검사·준공 등)이 없거나 형식이 올바르지 않습니다', 'listing.useApprovalDate');
 
   // 주차
-  if (l.parking.status === 'UNKNOWN') err('PARKING_UNKNOWN', '주차 여부가 확인되지 않았습니다', 'listing.parking');
-  else if (l.parking.status === 'AVAILABLE' && !posInt(l.parking.spaces)) err('PARKING_SPACES', '주차 가능이면 주차대수(1 이상)를 입력해야 합니다', 'listing.parking.spaces');
+  if (prof.parking) {
+    if (l.parking.status === 'UNKNOWN') err('PARKING_UNKNOWN', '주차 여부가 확인되지 않았습니다', 'listing.parking');
+    else if (l.parking.status === 'AVAILABLE' && !posInt(l.parking.spaces)) err('PARKING_SPACES', '주차 가능이면 주차대수(1 이상)를 입력해야 합니다', 'listing.parking.spaces');
+  }
 
-  validateMaintenance(l, err, warn);
+  // 관리비는 주택·준주택 외 건축물은 생략 가능하지만, 입력했다면 같은 기준으로 검증한다 (0원 처리 금지 등)
+  if (prof.maintenance || l.maintenanceFee.status !== 'UNKNOWN' || l.maintenanceFee.monthlyKrw !== undefined) validateMaintenance(l, err, warn);
 
-  if (!l.direction.value) err('DIRECTION', '방향이 없습니다', 'listing.direction.value');
-  else if (blank(l.direction.basis)) err('DIRECTION_BASIS', '방향의 기준(거실·안방 등)이 없습니다', 'listing.direction.basis');
+  if (prof.direction || l.direction.value) {
+    // 방향 기준은 입력받지 않고 유형별로 고시가 정한 기준(주실/주된 출입구)을 표시에 자동으로 붙인다
+    if (!l.direction.value) err('DIRECTION', '방향이 없습니다', 'listing.direction.value');
+  }
 
   const reg = l.buildingRegistry;
   if (reg.violationBuilding === 'YES') warn('VIOLATION_BUILDING', '위반건축물입니다. 영상 상세 카드에 ‘위반건축물’이 자동 표시됩니다', 'listing.buildingRegistry');
   if (reg.unregistered === 'YES') warn('UNREGISTERED', '미등기 건물입니다. 영상 상세 카드에 ‘미등기건물’이 자동 표시됩니다', 'listing.buildingRegistry');
-  if (reg.violationBuilding === 'UNKNOWN' || reg.unregistered === 'UNKNOWN')
+  if (prof.registry && (reg.violationBuilding === 'UNKNOWN' || reg.unregistered === 'UNKNOWN'))
     warn('REGISTRY_UNKNOWN', '건축물대장·등기 기준 위반건축물/미등기 여부가 확인되지 않았습니다. 확인 후 입력하세요', 'listing.buildingRegistry', true);
 }
 
@@ -230,6 +254,10 @@ function validateComparison(project: Project, err: Err, warn: Warn) {
   }
   const sel = c.cardSelection;
   if (!sel.reported && !sel.asking) return;
+  if (!profileOf(project.listing.propertyType).comparison) {
+    warn('COMPARISON_APARTMENT_ONLY', '주변 매물 비교 카드는 아파트(같은 단지 기준)만 지원합니다. 이 매물 유형에서는 카드를 생략하고 매물·중개사무소 필수 표시는 유지합니다', 'comparison');
+    return;
+  }
   if (!isValidDate(c.queryDate)) {
     warn('QUERY_DATE_MISSING', '조회일이 없어 비교 카드를 만들 수 없습니다 (기본 영상에서 카드 생략)', 'comparison.queryDate');
     return;

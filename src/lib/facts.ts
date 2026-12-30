@@ -1,4 +1,5 @@
 import { DEAL_LABEL, formatArea, formatDateKo, formatKrw, formatManwon } from './format';
+import { areaWord, directionBasisLabel, profileOf } from './property';
 import type { Listing, Project } from './schema';
 
 /** 영상 카드와 YouTube 설명란이 함께 쓰는 표시 사실. 확인되지 않은 값은 ‘확인 불가’로 표시하고 0 으로 바꾸지 않는다. */
@@ -53,8 +54,7 @@ export function parkingText(l: Listing): string {
 
 export function directionText(l: Listing): string {
   const d = l.direction;
-  const basis = d.basis.trim().replace(/\s*기준$/, '');
-  return d.value ? `${d.value}향${basis ? ` (${basis} 기준)` : ''}` : '확인 불가';
+  return d.value ? `${d.value}향 (${directionBasisLabel(l.propertyType)} 기준)` : '확인 불가';
 }
 
 export function priceRows(l: Listing): FactRow[] {
@@ -72,19 +72,23 @@ export function registryNotices(l: Listing): string[] {
 
 export function conditionRows(l: Listing): FactRow[] {
   const mt = maintenanceText(l);
-  return [['거래 형태', DEAL_LABEL[l.dealType]], ...priceRows(l), ['관리비', mt.total + (mt.items ? `\n${mt.items}` : '')], ['입주가능일', moveInText(l)]];
+  const showFee = profileOf(l.propertyType).maintenance || l.maintenanceFee.status !== 'UNKNOWN';
+  return [['거래 형태', DEAL_LABEL[l.dealType]], ...priceRows(l), ...(showFee ? ([['관리비', mt.total + (mt.items ? `\n${mt.items}` : '')]] as FactRow[]) : []), ...(profileOf(l.propertyType).moveIn || l.moveIn.type !== 'UNKNOWN' ? ([['입주가능일', moveInText(l)]] as FactRow[]) : [])];
 }
 
+/** 매물 유형에 의미가 있는 항목만 보여 준다 (예: 토지에는 층·방·욕실이 없다). 값이 입력되어 있으면 유형과 관계없이 보여 준다. */
 export function detailRows(l: Listing): FactRow[] {
-  const rows: FactRow[] = [
-    ['소재지', locationText(l)],
-    ['전용면적', formatArea(l.exclusiveAreaM2)],
-    ['층', floorText(l)],
-    ['방 / 욕실', `${l.rooms ?? '확인 불가'}개 / ${l.bathrooms ?? '확인 불가'}개`],
-    ['방향', directionText(l)],
-    ['주차', parkingText(l)],
-    ['사용승인일', formatDateKo(l.useApprovalDate)],
-  ];
+  const prof = profileOf(l.propertyType);
+  const rows: FactRow[] = [['소재지', locationText(l)], [areaWord(l.propertyType), formatArea(l.exclusiveAreaM2)]];
+  if (l.landCategory?.trim()) rows.push(['지목', l.landCategory.trim()]);
+  else if (prof.landCategory) rows.push(['지목', '확인 불가']);
+  if (l.buildingUse?.trim()) rows.push(['건축물 용도', l.buildingUse.trim()]);
+  else if (prof.buildingUse) rows.push(['건축물 용도', '확인 불가']);
+  if (prof.floors || typeof l.floor.currentFloor === 'number' || typeof l.floor.totalFloors === 'number') rows.push(['층', floorText(l)]);
+  if (prof.rooms || prof.bathrooms || l.rooms !== undefined || l.bathrooms !== undefined) rows.push(['방 / 욕실', `${l.rooms ?? '확인 불가'}개 / ${l.bathrooms ?? '확인 불가'}개`]);
+  if (prof.direction || l.direction.value) rows.push(['방향', directionText(l)]);
+  if (prof.parking || l.parking.status !== 'UNKNOWN') rows.push(['주차', parkingText(l)]);
+  if (prof.useApprovalDate || l.useApprovalDate) rows.push(['사용승인일', formatDateKo(l.useApprovalDate)]);
   const notices = registryNotices(l);
   if (notices.length) rows.push(['표시 사항', notices.join(', ')]);
   return rows;

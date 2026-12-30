@@ -1,4 +1,5 @@
 import { DEAL_LABEL, formatArea, formatDateKo, formatManwon } from '../format';
+import { profileOf } from '../property';
 import type { CompareKind, Listing, Project } from '../schema';
 import { compareRows, subjectPriceFields, type CompareResult, type GroupResult } from './engine';
 
@@ -30,7 +31,7 @@ export interface ComparisonCard {
 
 export interface OmittedCard {
   id: 'REPORTED' | 'ASKING';
-  reason: 'INSUFFICIENT' | 'NO_QUERY_DATE' | 'NOT_SELECTED' | 'NO_VIDEO_RIGHT' | 'NO_SUBJECT_PRICE';
+  reason: 'INSUFFICIENT' | 'NO_QUERY_DATE' | 'NOT_SELECTED' | 'NO_VIDEO_RIGHT' | 'NO_SUBJECT_PRICE' | 'UNSUPPORTED_TYPE';
   message: string;
 }
 
@@ -106,6 +107,12 @@ export function buildComparisonCards(project: Project): { cards: ComparisonCard[
   const cards: ComparisonCard[] = [];
   const omitted: OmittedCard[] = [];
   const sel = project.comparison.cardSelection;
+  if (!profileOf(project.listing.propertyType).comparison) {
+    // 비교 카드는 국토교통부 아파트 실거래·같은 단지 기준이라 다른 매물 유형에는 만들지 않는다
+    for (const id of ['REPORTED', 'ASKING'] as const)
+      if (id === 'REPORTED' ? sel.reported : sel.asking) omitted.push({ id, reason: 'UNSUPPORTED_TYPE', message: '주변 매물 비교 카드는 아파트(같은 단지 기준)만 지원합니다 — 이 매물 유형에서는 카드를 생략합니다' });
+    return { cards, omitted };
+  }
   const { reported, asking } = computeResults(project);
   if (!reported || !asking) {
     for (const id of ['REPORTED', 'ASKING'] as const)

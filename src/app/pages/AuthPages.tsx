@@ -17,7 +17,7 @@ const Centered: React.FC<{ children: React.ReactNode }> = ({ children }) => (
         <div className="flex size-11 items-center justify-center rounded-xl bg-primary text-primary-foreground" aria-hidden>
           <Building2Icon className="size-6" />
         </div>
-        <h1 className="text-lg font-semibold">아파트 매물 쇼츠 제작기</h1>
+        <h1 className="text-lg font-semibold">부동산 매물 쇼츠 제작기</h1>
       </div>
       {children}
     </div>

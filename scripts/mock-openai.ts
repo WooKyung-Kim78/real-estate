@@ -29,7 +29,25 @@ http
       const reply = (text: string) =>
         send(200, isChat ? { choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: text } }] } : { status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text }] }] });
       if (MODE === 'badjson') return reply('JSON 이 아닌 응답');
-      const respond = () => reply(JSON.stringify({ caption: `모의 자막 ${++n}번 사진`, description: '로컬 모의 서버가 만든 설명입니다.', needsReview: n % 3 === 0, reviewReason: n % 3 === 0 ? '모의 검토 사유' : null }));
+      // 매물 메모 정리 요청(텍스트 전용)에는 고정된 예시 결과를 돌려준다 (실제 모델이 읽은 결과가 아님)
+      if (body.text?.format?.name === 'listing_intake' || /listing_intake/.test(JSON.stringify(body))) {
+        return reply(
+          JSON.stringify({
+            propertyType: 'UNKNOWN', sido: '서울특별시', sigungu: '용산구', legalDong: '동빙고동', jibun: '1-70', complexName: '엠베시애비뉴빌', buildingDong: null, addressInferred: true,
+            area: { text: '전용 68평', value: 68, unit: '평', isExclusive: true }, rooms: 4, bathrooms: 3, parkingSpaces: 2,
+            offers: [
+              { kind: 'OTHER', text: '( 렌트가능)3천3백/1200년 2년선납', priceManwon: null, depositManwon: 3300, monthlyRentManwon: 1200 },
+              { kind: 'MONTHLY_RENT', text: '(월세: 보증금2억/1200)', priceManwon: null, depositManwon: 20000, monthlyRentManwon: 1200 },
+            ],
+            maintenanceFee: { text: '관리비 50만원', monthlyKrw: 500000 }, moveIn: { text: '즉시입주', kind: 'IMMEDIATE', date: null }, photoFacts: [], notes: [],
+          }),
+        );
+      }
+      const labels = ['거실', '주방', '침실', '욕실', '현관', '발코니'];
+      const respond = () => {
+        const i = ++n;
+        reply(JSON.stringify({ caption: `모의 자막 ${i}번 사진`, description: '로컬 모의 서버가 만든 설명입니다.', needsReview: i % 3 === 0, reviewReason: i % 3 === 0 ? '모의 검토 사유' : null, spaceLabel: labels[i % labels.length], noteFactsUsed: [] }));
+      };
       if (MODE === 'slow') setTimeout(respond, 1500);
       else respond();
     });

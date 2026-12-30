@@ -1,4 +1,4 @@
-import { CAPTION_INSTRUCTIONS } from '../../src/lib/ai/instructions';
+import { captionTask } from '../../src/lib/ai/instructions';
 import { CaptionError, type VisionCaptionInput, type VisionCaptionProvider } from '../../src/lib/ai/types';
 import { postJson, safeCode } from './http';
 import type { FetchLike } from './network';
@@ -13,21 +13,16 @@ export const ANTHROPIC_VERSION = '2023-06-01';
 export const CLAUDE_DEFAULT_MODEL = 'claude-haiku-5-5';
 
 export function buildClaudeRequest(input: VisionCaptionInput): Record<string, unknown> {
-  const label = input.spaceLabel ? `사용자가 확인한 공간 라벨: ${input.spaceLabel}` : '공간 라벨 없음';
+  const t = input.task ?? captionTask(input);
+  const content: Record<string, unknown>[] = [];
+  if (input.image) content.push({ type: 'image', source: { type: 'base64', media_type: input.image.mimeType, data: Buffer.from(input.image.bytes).toString('base64') } });
+  content.push({ type: 'text', text: t.userText });
   return {
     model: input.model,
-    max_tokens: 1000,
+    max_tokens: t.maxOutputTokens ?? 1000,
     temperature: 0.3,
-    system: `${CAPTION_INSTRUCTIONS}\n\n다른 텍스트 없이 위 형식의 JSON 객체 하나만 출력하세요.`,
-    messages: [
-      {
-        role: 'user',
-        content: [
-          { type: 'image', source: { type: 'base64', media_type: input.image.mimeType, data: Buffer.from(input.image.bytes).toString('base64') } },
-          { type: 'text', text: `${label}\n이 사진 1장의 자막 초안을 작성하세요.` },
-        ],
-      },
-    ],
+    system: `${t.instructions}\n\n다른 텍스트 없이 위 형식의 JSON 객체 하나만 출력하세요.`,
+    messages: [{ role: 'user', content }],
   };
 }
 

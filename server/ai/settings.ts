@@ -17,6 +17,8 @@ export interface AiSettings {
   model: string;
   /** 사진 외부 전송 안내를 확인한 공급자. 공급자가 바뀌면 초기화되어 다시 확인받는다. */
   consent: { provider: string; acknowledgedAt: string } | null;
+  /** 매물 메모(텍스트)를 공급자에 보내는 것에 대한 확인. 사진 전송 확인과 별개 */
+  textConsent: { provider: string; acknowledgedAt: string } | null;
   connection: ConnectionState;
 }
 
@@ -24,7 +26,7 @@ export const MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$/;
 
 export function defaultSettings(registry: ProviderRegistry): AiSettings {
   const p = registry.get(registry.defaultId)!;
-  return { enabled: false, provider: p.id, model: p.defaultModel, consent: null, connection: { status: 'untested' } };
+  return { enabled: false, provider: p.id, model: p.defaultModel, consent: null, textConsent: null, connection: { status: 'untested' } };
 }
 
 export function patchSettings(cur: AiSettings, patch: { enabled?: boolean; provider?: string; model?: string }, registry: ProviderRegistry): AiSettings {
@@ -33,7 +35,7 @@ export function patchSettings(cur: AiSettings, patch: { enabled?: boolean; provi
   if (patch.provider !== undefined && patch.provider !== cur.provider) {
     const p = registry.get(patch.provider);
     if (!p) throw new Error('선택할 수 없는 공급자입니다');
-    next = { ...next, provider: p.id, model: p.defaultModel, consent: null, connection: { status: 'untested' } };
+    next = { ...next, provider: p.id, model: p.defaultModel, consent: null, textConsent: null, connection: { status: 'untested' } };
   }
   if (patch.model !== undefined) {
     const model = patch.model.trim();
@@ -59,7 +61,7 @@ export class MemorySettingsStore implements SettingsStore {
   }
 }
 
-type Stored = Partial<AiSettings> & { compat?: CompatConfig | null };
+type Stored = Partial<AiSettings> & { compat?: CompatConfig | null; ttsConsent?: { provider: string; acknowledgedAt: string } | null };
 
 /** 사용자 한 명의 설정(+ 관리자의 OpenAI 호환 API 구성)을 DB 한 행에 보관한다. */
 export class DbSettingsStore implements SettingsStore {
@@ -92,6 +94,7 @@ export class DbSettingsStore implements SettingsStore {
       provider,
       model: keepModel ? (raw.model as string) : this.registry.get(provider)!.defaultModel,
       consent: raw.consent && raw.consent.provider === provider ? { provider, acknowledgedAt: String(raw.consent.acknowledgedAt) } : null,
+      textConsent: raw.textConsent && raw.textConsent.provider === provider ? { provider, acknowledgedAt: String(raw.textConsent.acknowledgedAt) } : null,
       connection: provider === raw.provider && raw.connection?.status ? raw.connection : { status: 'untested' },
     };
   }
@@ -104,6 +107,15 @@ export class DbSettingsStore implements SettingsStore {
   }
   saveCompat(c: CompatConfig | null): void {
     this.write({ ...this.raw(), compat: c });
+  }
+
+  /** 아나운서 음성(TTS)을 외부 공급자에 보내는 것에 대한 확인. AI 사진 설명 공급자 선택과 별개다. */
+  loadTtsConsent(): { provider: string; acknowledgedAt: string } | null {
+    const c = this.raw().ttsConsent;
+    return c && typeof c.provider === 'string' ? c : null;
+  }
+  saveTtsConsent(c: { provider: string; acknowledgedAt: string } | null): void {
+    this.write({ ...this.raw(), ttsConsent: c });
   }
 }
 

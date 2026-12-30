@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { Building2Icon, ChevronsUpDownIcon, CirclePlusIcon, KeyRoundIcon, LayoutListIcon, Loader2Icon, LogOutIcon, PanelLeftIcon, SettingsIcon, UsersIcon } from 'lucide-react';
 import { ROLE_LABEL, useAuth } from '../auth';
-import { useCreateProject } from '../hooks';
+import { useNewListing, NewListingProvider } from './NewListingDialog';
 import { cn } from '../lib/utils';
 import { href, paths, useRouter, type Route } from '../router';
 import { ChangePasswordForm } from './ChangePasswordForm';
@@ -13,7 +13,7 @@ import { Separator } from './ui/separator';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from './ui/sheet';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './ui/tooltip';
 
-const SERVICE_NAME = '아파트 매물 쇼츠 제작기';
+const SERVICE_NAME = '부동산 매물 쇼츠 제작기';
 
 const ROUTE_TITLE: Record<Route['name'], string[]> = {
   login: ['로그인'],
@@ -33,7 +33,7 @@ const navLinkClass = (active: boolean) =>
 const SidebarNav: React.FC<{ onNavigate?: () => void }> = ({ onNavigate }) => {
   const { user } = useAuth();
   const { route } = useRouter();
-  const { create, busy } = useCreateProject();
+  const { open: openNewListing } = useNewListing();
   return (
     <div className="flex h-full flex-col bg-sidebar text-sidebar-foreground">
       <div className="flex h-14 items-center gap-2.5 border-b border-sidebar-border px-4">
@@ -51,14 +51,13 @@ const SidebarNav: React.FC<{ onNavigate?: () => void }> = ({ onNavigate }) => {
         </a>
         <button
           type="button"
-          className={cn(navLinkClass(false), 'w-full text-left disabled:opacity-60')}
-          disabled={busy}
+          className={cn(navLinkClass(false), 'w-full text-left')}
           onClick={() => {
             onNavigate?.();
-            void create();
+            openNewListing();
           }}
         >
-          {busy ? <Loader2Icon className="animate-spin" /> : <CirclePlusIcon />} 새 매물
+          <CirclePlusIcon /> 새 매물
         </button>
         <a href={href(paths.settings)} className={navLinkClass(route.name === 'settings')} aria-current={route.name === 'settings' ? 'page' : undefined} onClick={onNavigate}>
           <SettingsIcon /> 설정
@@ -140,6 +139,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
   return (
     <TooltipProvider delayDuration={300}>
+      <NewListingProvider>
       <div className="flex min-h-dvh w-full">
         <aside className={cn('sticky top-0 hidden h-dvh w-64 shrink-0 border-r border-sidebar-border md:block', !desktopOpen && 'md:hidden')} aria-label="사이드바">
           <SidebarNav />
@@ -180,6 +180,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           <main className="mx-auto w-full max-w-6xl flex-1 p-4 md:p-6">{children}</main>
         </div>
       </div>
+      </NewListingProvider>
     </TooltipProvider>
   );
 };

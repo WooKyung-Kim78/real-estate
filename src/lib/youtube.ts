@@ -1,6 +1,7 @@
 import { buildComparisonCards, type ComparisonCard } from './compare/cards';
 import { DEAL_LABEL, formatArea } from './format';
 import { conditionRows, detailRows, locationText, officeRows, regionText } from './facts';
+import { areaShort, propertyShortLabel } from './property';
 import { scanAdText } from './adPhrases';
 import type { Project } from './schema';
 
@@ -28,7 +29,7 @@ function cardBlock(c: ComparisonCard): string[] {
 export function generateYoutubeCopy(project: Project): { title: string; description: string; warnings: string[] } {
   const l = project.listing;
   const o = project.office;
-  const base = [regionText(l), l.location.complexName, '아파트', DEAL_LABEL[l.dealType], `전용 ${formatArea(l.exclusiveAreaM2)}`].filter(Boolean).join(' ');
+  const base = [regionText(l), l.location.complexName, propertyShortLabel(l.propertyType), DEAL_LABEL[l.dealType], `${areaShort(l.propertyType)} ${formatArea(l.exclusiveAreaM2)}`].filter(Boolean).join(' ');
   let title = `${base} | ${o.name}`;
   if (title.length > 100) title = base.slice(0, 100);
 

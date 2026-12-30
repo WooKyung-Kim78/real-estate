@@ -1,4 +1,4 @@
-import { CAPTION_INSTRUCTIONS } from '../../src/lib/ai/instructions';
+import { captionTask } from '../../src/lib/ai/instructions';
 import { CaptionError, type VisionCaptionInput, type VisionCaptionProvider } from '../../src/lib/ai/types';
 import { postJson, safeCode } from './http';
 import type { FetchLike } from './network';
@@ -12,29 +12,33 @@ export const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com';
 /** 시작값이며 설정에서 바꿀 수 있다. 계정에서 쓸 수 있는 모델인지는 연결 테스트가 확인한다. */
 export const GEMINI_DEFAULT_MODEL = 'gemini-3.5-flash-lite';
 
-/** Gemini 의 responseSchema(OpenAPI 부분집합). 길이·문장 수 제한은 서버의 Zod 검증이 최종 판단한다. */
-const RESPONSE_SCHEMA = {
-  type: 'OBJECT',
-  properties: {
-    caption: { type: 'STRING' },
-    description: { type: 'STRING' },
-    needsReview: { type: 'BOOLEAN' },
-    reviewReason: { type: 'STRING', nullable: true },
-  },
-  required: ['caption', 'description', 'needsReview', 'reviewReason'],
-} as const;
+/**
+ * 공통 JSON Schema → Gemini responseSchema(OpenAPI 부분집합). 길이·문장 수 제한은 서버의 Zod 검증이 최종 판단한다.
+ * type 은 대문자, ['string','null'] 은 nullable, additionalProperties 는 지원하지 않으므로 제거한다.
+ */
+export function toGeminiSchema(s: any): any {
+  const out: any = {};
+  let type = s.type;
+  if (Array.isArray(type)) {
+    if (type.includes('null')) out.nullable = true;
+    type = type.find((t: string) => t !== 'null');
+  }
+  if (type) out.type = String(type).toUpperCase();
+  if (Array.isArray(s.enum)) out.enum = s.enum.filter((v: unknown) => v !== null);
+  if (s.properties) out.properties = Object.fromEntries(Object.entries(s.properties).map(([k, v]) => [k, toGeminiSchema(v)]));
+  if (s.required) out.required = s.required;
+  if (s.items) out.items = toGeminiSchema(s.items);
+  return out;
+}
 
 export function buildGeminiRequest(input: VisionCaptionInput): Record<string, unknown> {
-  const label = input.spaceLabel ? `사용자가 확인한 공간 라벨: ${input.spaceLabel}` : '공간 라벨 없음';
+  const t = input.task ?? captionTask(input);
+  const parts: Record<string, unknown>[] = [{ text: t.userText }];
+  if (input.image) parts.push({ inline_data: { mime_type: input.image.mimeType, data: Buffer.from(input.image.bytes).toString('base64') } });
   return {
-    systemInstruction: { parts: [{ text: CAPTION_INSTRUCTIONS }] },
-    contents: [
-      {
-        role: 'user',
-        parts: [{ text: `${label}\n이 사진 1장의 자막 초안을 작성하세요.` }, { inline_data: { mime_type: input.image.mimeType, data: Buffer.from(input.image.bytes).toString('base64') } }],
-      },
-    ],
-    generationConfig: { responseMimeType: 'application/json', responseSchema: RESPONSE_SCHEMA, maxOutputTokens: 1500, temperature: 0.3 },
+    systemInstruction: { parts: [{ text: t.instructions }] },
+    contents: [{ role: 'user', parts }],
+    generationConfig: { responseMimeType: 'application/json', responseSchema: toGeminiSchema(t.schema), maxOutputTokens: t.maxOutputTokens ?? 1500, temperature: 0.3 },
   };
 }
 

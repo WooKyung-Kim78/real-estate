@@ -1,6 +1,7 @@
 import React from 'react';
 import { DEAL_LABEL } from '../lib/format';
 import type { Project } from '../lib/schema';
+import { directionBasisLabel, profileOf, PROPERTY_LABEL, requiredItemsText } from '../lib/property';
 import { Textarea } from './components/ui/textarea';
 import { Check, Num, Section, Select, Text, getIn, setIn } from './ui';
 
@@ -13,9 +14,25 @@ export interface TabProps {
 }
 
 const DIRS = ['동', '서', '남', '북', '북동', '북서', '남동', '남서'] as const;
+const MEMO_MAX_LINES = 12;
+const MEMO_MAX_CHARS = 200;
 
 export const ListingTab: React.FC<TabProps> = ({ project: p, update }) => {
   const l = p.listing;
+  const [notesText, setNotesText] = React.useState(() => (p.intake?.notes ?? []).join('\n'));
+  const noteLines = notesText.split('\n').map((s) => s.trim()).filter(Boolean);
+  const notesTooMany = noteLines.length > MEMO_MAX_LINES;
+  const notesTooLong = noteLines.some((s) => Array.from(s).length > MEMO_MAX_CHARS);
+  const changeNotes = (text: string) => {
+    setNotesText(text);
+    const notes = text
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, MEMO_MAX_LINES)
+      .map((s) => Array.from(s).slice(0, MEMO_MAX_CHARS).join(''));
+    update('intake', { analyzedAt: '', provider: '', model: '', photoFacts: [], ...p.intake, notes });
+  };
   const t = (label: string, path: string, extra: { hint?: string; placeholder?: string; wide?: boolean } = {}) => (
     <Text label={label} value={getIn(p, path)} onChange={(v) => update(path, v)} {...extra} />
   );
@@ -26,10 +43,12 @@ export const ListingTab: React.FC<TabProps> = ({ project: p, update }) => {
   const mf = l.maintenanceFee;
   return (
     <>
-      <Section title="지원 범위·기본" note="이번 버전은 개업공인중개사가 의뢰받은 아파트 매매·전세·월세만 지원합니다. 오피스텔·상가·토지·직거래는 미지원입니다.">
-        <div className="grid">
+      <Section title="지원 범위·기본" note="개업공인중개사가 의뢰받은 매매·전세·월세를 지원합니다. 매물 유형별 필수 표시 항목은 국토교통부고시 제2024-748호 제5조(토지)·제6조(건축물) 기준으로 검증하며, 단독주택 여부·건축법상 용도 분류 등 앱이 구분하지 못하는 예외는 ‘수동 검토 필요’ 경고로 남습니다. 주변 매물 비교 카드는 아파트만 지원하고, 직거래는 미지원입니다.">
+        <p className="note" data-testid="required-items">
+          <strong>{PROPERTY_LABEL[l.propertyType]} 필수 표시 항목:</strong> {requiredItemsText(l.propertyType).join(' · ')}
+        </p>        <div className="grid">
           {t('매물 ID', 'listing.listingId')}
-          <Select label="매물 유형" value={l.propertyType} onChange={(v) => update('listing.propertyType', v)} options={[['APARTMENT', '아파트'], ['OFFICETEL', '오피스텔 (미지원)'], ['COMMERCIAL', '상가 (미지원)'], ['LAND', '토지 (미지원)'], ['OTHER', '기타 (미지원)']]} />
+          <Select label="매물 유형" value={l.propertyType} onChange={(v) => update('listing.propertyType', v)} options={[['APARTMENT', '아파트'], ['OFFICETEL', '오피스텔'], ['VILLA', '빌라·다세대'], ['COMMERCIAL', '상가'], ['LAND', '토지'], ['OTHER', '기타']]} />
           <Select label="거래 형태" value={l.dealType} onChange={(v) => update('listing.dealType', v)} options={Object.entries(DEAL_LABEL).map(([k, v]) => [k as never, v])} />
           <Select label="중개 형태" value={l.engagement} onChange={(v) => update('listing.engagement', v)} options={[['BROKER_COMMISSION', '개업공인중개사 의뢰'], ['DIRECT_DEAL', '직거래 (미지원)']]} />
         </div>
@@ -51,9 +70,11 @@ export const ListingTab: React.FC<TabProps> = ({ project: p, update }) => {
           {t('시·군·구', 'listing.location.sigungu')}
           {t('법정동', 'listing.location.legalDong')}
           {t('지번', 'listing.location.jibun', { placeholder: '123-4' })}
-          {t('단지명', 'listing.location.complexName')}
+          {t('단지·건물명', 'listing.location.complexName')}
           {t('건물의 동', 'listing.location.buildingDong', { placeholder: '101동' })}
-          {n('전용면적(㎡)', 'listing.exclusiveAreaM2', { step: 0.01 })}
+          {n(l.propertyType === 'LAND' ? '면적(㎡)' : '전용면적(㎡)', 'listing.exclusiveAreaM2', { step: 0.01 })}
+          {l.propertyType === 'LAND' && t('지목', 'listing.landCategory', { placeholder: '대, 전, 답 등 (토지대장 기준)' })}
+          {l.propertyType === 'COMMERCIAL' && t('건축물 용도', 'listing.buildingUse', { placeholder: '제1종 근린생활시설 등 (건축법 시행령 별표 1)' })}
         </div>
         <div className="row">{c('소재지 표기 예외 적용(지번·동 생략)', 'listing.location.exception.applied')}</div>
         {l.location.exception.applied ? <div className="grid">{t('예외 적용 사유', 'listing.location.exception.reason', { wide: true })}</div> : null}
@@ -89,7 +110,11 @@ export const ListingTab: React.FC<TabProps> = ({ project: p, update }) => {
         {l.moveIn.type === 'IMMEDIATE' ? <div className="row">{c('즉시 입주 가능함을 확인했습니다', 'listing.moveIn.immediateConfirmed')}</div> : null}
         <div className="grid">
           <Select label="방향" value={l.direction.value} onChange={(v) => update('listing.direction.value', v)} options={[['', '선택'], ...DIRS.map((d) => [d, d + '향'] as [string, string])] as never} />
-          {t('방향 기준', 'listing.direction.basis', { placeholder: '거실' })}
+          <div className="flex min-w-0 flex-col gap-1.5 text-sm" data-testid="direction-basis">
+            <span className="leading-snug font-medium">방향 기준 (자동 표시)</span>
+            <span className="rounded-md border bg-muted/40 px-3 py-2">{directionBasisLabel(l.propertyType)} 기준</span>
+            <span className="text-xs text-muted-foreground">{profileOf(l.propertyType).directionBasis === 'MAIN_ENTRANCE' ? '주거용이 아닌 건축물은 주된 출입구의 방향' : '주거용 건축물은 거실·안방 등 주실의 방향'}으로 영상·설명란에 함께 표시됩니다</span>
+          </div>
           <Select label="주차" value={l.parking.status} onChange={(v) => update('listing.parking.status', v)} options={[['UNKNOWN', '미확인'], ['AVAILABLE', '가능'], ['NONE', '없음']]} />
           {l.parking.status === 'AVAILABLE' && n('주차대수', 'listing.parking.spaces')}
         </div>
@@ -136,6 +161,15 @@ export const ListingTab: React.FC<TabProps> = ({ project: p, update }) => {
 
       <Section title="자막 문구 (선택)" note="우위·확정 표현(최저가·시세보다 저렴·급매 등), 중개보조원 표시, 확인되지 않은 즉시입주·도보시간·옵션 문구는 검증에서 차단됩니다. 한 줄에 하나.">
         <Textarea rows={3} aria-label="자막 문구" value={l.highlights.join('\n')} onChange={(e) => update('listing.highlights', e.target.value.split('\n').filter(Boolean))} />
+      </Section>
+
+      <Section title="매물 메모 (내부 참고용 · 영상·설명란에 쓰이지 않음)" note="연세·렌트 조건 등 항목에 없는 내용을 적어 두세요. 영상에 넣으려면 ‘자막 문구’에 직접 옮겨 적으세요(우위·미확인 문구는 검증에서 차단). 한 줄에 메모 하나, 최대 12줄·줄당 200자입니다. 이 메모를 고쳐도 승인은 무효가 되지 않습니다.">
+        <Textarea rows={4} aria-label="매물 메모" aria-describedby="listing-memo-count" value={notesText} onChange={(e) => changeNotes(e.target.value)} />
+        <p id="listing-memo-count" className={notesTooMany || notesTooLong ? 'warn-text' : 'note'}>
+          {noteLines.length}/{MEMO_MAX_LINES}줄
+          {notesTooMany ? ` — ${MEMO_MAX_LINES}줄을 넘는 줄은 저장되지 않습니다.` : ''}
+          {notesTooLong ? ` — ${MEMO_MAX_CHARS}자를 넘는 줄은 ${MEMO_MAX_CHARS}자까지만 저장됩니다.` : ''}
+        </p>
       </Section>
 
       <Section title="중개사무소 프로필 (매물 데이터와 분리)" note="개업공인중개사 성명만 기록합니다. 중개보조원 정보는 입력·표시하지 않습니다.">

@@ -51,6 +51,38 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX projects_owner ON projects(owner_id, workflow_status, updated_at);
   `,
+  `
+  CREATE TABLE youtube_accounts (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    channel_id TEXT NOT NULL,
+    channel_title TEXT NOT NULL,
+    refresh_enc TEXT NOT NULL,
+    connected_at TEXT NOT NULL
+  );
+  CREATE TABLE renders (
+    file TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    project_id TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    versions_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX renders_project ON renders(user_id, project_id, created_at);
+  CREATE TABLE youtube_uploads (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    project_id TEXT NOT NULL,
+    file TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('uploading','uploaded','failed','removed')),
+    video_id TEXT,
+    title TEXT NOT NULL,
+    versions_hash TEXT NOT NULL,
+    error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX youtube_uploads_project ON youtube_uploads(user_id, project_id, created_at);
+  `,
 ];
 
 export function openDb(file: string): Db {

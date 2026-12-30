@@ -112,5 +112,6 @@ export function mediaFilesOf(project: Project): Set<string> {
   for (const p of project.photos) {
     for (const src of [p.src, p.ai.maskedSrc]) if (src && isUserMedia(src)) out.add(userMediaFile(src));
   }
+  for (const c of project.audio.narration.clips) if (isUserMedia(c.src)) out.add(userMediaFile(c.src));
   return out;
 }

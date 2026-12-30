@@ -1,12 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import { changedVersions, createApproval, VERSION_LABEL } from '../lib/approval';
 import { planRender, type ExportMode } from '../lib/exportGuard';
+import { attestationState } from '../lib/photoAttestation';
 import type { Project } from '../lib/schema';
 import { api } from './api';
 import { Alert, AlertDescription } from './components/ui/alert';
 import { Button } from './components/ui/button';
 import { Input } from './components/ui/input';
 import { Check, Field, IssueList, Section } from './ui';
+import { YoutubePublishSection } from './YoutubePublishSection';
 import type { TabProps } from './ListingTab';
 
 const APPROVABLE_WITH = ['NOT_APPROVED', 'APPROVAL_INVALIDATED', 'TEST_DATA', 'APPROVER_MISMATCH'];
@@ -14,10 +16,11 @@ const APPROVABLE_WITH = ['NOT_APPROVED', 'APPROVAL_INVALIDATED', 'TEST_DATA', 'A
 export const ApprovalTab: React.FC<TabProps & { projectId: string; save: () => Promise<Project | null> }> = ({ project, replace, projectId, save }) => {
   const [typed, setTyped] = useState('');
   const [note, setNote] = useState('');
-  const [ack, setAck] = useState({ facts: false, photos: false, compare: false, noGuarantee: false });
+  const [ack, setAck] = useState({ facts: false, compare: false, noGuarantee: false });
   const [job, setJob] = useState<{ mode: ExportMode; status: string; progress: number; file?: string; error?: string } | null>(null);
   const [blocked, setBlocked] = useState<string | null>(null);
   const plan = useMemo(() => planRender(project, 'publish', { now: new Date() }), [project]);
+  const photoState = useMemo(() => attestationState(project), [project]);
   const { blockingErrors, warnings } = plan.validation;
   const l = project.listing;
   const canApprove = blockingErrors.every((e) => APPROVABLE_WITH.includes(e.code)) && typed.trim() === project.office.brokerName.trim() && !!typed.trim() && Object.values(ack).every(Boolean);
@@ -78,7 +81,9 @@ export const ApprovalTab: React.FC<TabProps & { projectId: string; save: () => P
         {l.isTestData ? <p className="note">테스트 데이터는 승인해도 항상 ‘테스트용 · 게시 금지’가 유지됩니다.</p> : null}
         <div className="checks">
           <Check label="매물 정보와 중개사무소 정보가 사실과 같음을 확인했습니다" checked={ack.facts} onChange={(v) => setAck({ ...ack, facts: v })} />
-          <Check label="모든 사진이 해당 매물의 실제 사진이며 사용 권한과 개인정보 검토를 마쳤습니다" checked={ack.photos} onChange={(v) => setAck({ ...ack, photos: v })} />
+          <p className={photoState.checked ? 'ok-text' : 'warn-text'}>
+            {photoState.checked ? `사진 확인 완료 (${photoState.confirmed}/${photoState.total}장, 사진 탭에서 한 번에 확인)` : '사진 확인이 끝나지 않았습니다. 사진 탭 위쪽의 ‘사진 확인’을 체크하세요.'}
+          </p>
           <Check label="비교 자료의 출처·권한·조건을 확인했으며 우위 표현을 쓰지 않습니다" checked={ack.compare} onChange={(v) => setAck({ ...ack, compare: v })} />
           <Check label="이 앱이 적법성이나 적정 가격을 보증하지 않음을 이해합니다" checked={ack.noGuarantee} onChange={(v) => setAck({ ...ack, noGuarantee: v })} />
         </div>
@@ -97,7 +102,7 @@ export const ApprovalTab: React.FC<TabProps & { projectId: string; save: () => P
         {!canApprove && blockingErrors.some((e) => !APPROVABLE_WITH.includes(e.code)) ? <p className="note">승인 외의 차단 사유를 먼저 해결해야 승인할 수 있습니다.</p> : null}
       </Section>
 
-      <Section title="MP4 내보내기 (1080×1920 · 30fps · H.264 · 무음)">
+      <Section title="MP4 내보내기 (1080×1920 · 30fps · H.264 · 배경 음악·아나운서 음성 선택 가능)">
         <div className="row">
           <Button variant="outline" onClick={() => render('review')}>검토용 MP4 (워터마크 포함)</Button>
           <Button disabled={!plan.allowed} onClick={() => render('publish')} title={plan.allowed ? '' : '차단 사유가 있어 게시용으로 내보낼 수 없습니다'}>게시용 MP4 내보내기</Button>
@@ -119,6 +124,7 @@ export const ApprovalTab: React.FC<TabProps & { projectId: string; save: () => P
           </div>
         ) : null}
       </Section>
+      <YoutubePublishSection projectId={projectId} refreshKey={job?.status} />
     </>
   );
 };

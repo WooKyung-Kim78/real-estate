@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createApproval } from './approval';
+import { detailRows } from './facts';
 import { planRender, WATERMARK_REVIEW, WATERMARK_TEST } from './exportGuard';
 import { sampleProject, askingRow } from './samples';
 import type { Listing, Project } from './schema';
@@ -68,9 +69,114 @@ describe('1) 필수 표시 항목 검증', () => {
     expect(codes(edit(sampleProject(), { monthlyRentManwon: 100 }))).toContain('PRICE_FIELD_MISMATCH');
   });
 
-  it('오피스텔·직거래는 미지원으로 차단한다', () => {
-    expect(codes(edit(sampleProject(), { propertyType: 'OFFICETEL' }))).toContain('UNSUPPORTED_PROPERTY_TYPE');
+  it('직거래는 미지원으로 차단한다', () => {
     expect(codes(edit(sampleProject(), { engagement: 'DIRECT_DEAL' }))).toContain('UNSUPPORTED_DIRECT_DEAL');
+  });
+
+  it('아파트 외 유형도 게시용으로 검증하되 ‘수동 검토 필요’ 경고를 남긴다', () => {
+    for (const propertyType of ['OFFICETEL', 'VILLA', 'COMMERCIAL', 'LAND', 'OTHER'] as const) {
+      const r = validateListingForExport(edit(sampleProject(), { propertyType }));
+      expect(r.blockingErrors.map((e) => e.code), propertyType).not.toContain('UNSUPPORTED_PROPERTY_TYPE');
+      expect(r.warnings.find((w) => w.code === 'PROPERTY_TYPE_MANUAL_REVIEW'), propertyType).toMatchObject({ manualReview: true });
+    }
+    expect(validateListingForExport(sampleProject()).warnings.some((w) => w.code === 'PROPERTY_TYPE_MANUAL_REVIEW')).toBe(false);
+  });
+
+  describe('매물 유형별 필수 항목 (고시 제2024-748호 제5·6조)', () => {
+    const loc = () => sampleProject().listing.location;
+    const noMaintenance = { status: 'UNKNOWN' as const, isFixed: true, items: [], itemsUnverifiable: { applied: false, reason: '' }, includedItemsNote: '' };
+
+    it('아파트·오피스텔·빌라(주택·준주택)는 지번과 건물의 동을 요구한다', () => {
+      for (const propertyType of ['APARTMENT', 'OFFICETEL', 'VILLA'] as const) {
+        const c = codes(edit(sampleProject(), { propertyType, location: { ...loc(), buildingDong: '', jibun: '' } }));
+        expect(c, propertyType).toEqual(expect.arrayContaining(['LOCATION_DONG', 'LOCATION_JIBUN']));
+      }
+    });
+
+    it('동 구분이 없는 건물은 예외 + 사유를 기록하면 통과하고 사유가 없으면 차단한다', () => {
+      const exception = (reason: string) => edit(sampleProject(), { propertyType: 'VILLA', location: { ...loc(), buildingDong: '', exception: { applied: true, reason } } });
+      expect(codes(exception(''))).toContain('LOCATION_EXCEPTION_REASON');
+      const ok = validateListingForExport(exception('단동 건물로 동 표기 없음'));
+      expect(ok.blockingErrors).toEqual([]);
+      expect(ok.warnings.some((w) => w.code === 'LOCATION_EXCEPTION' && w.manualReview)).toBe(true);
+    });
+
+    it('상가는 지번·건물의 동·방 수·관리비를 요구하지 않지만 층·욕실(화장실) 수·방향·주차·사용승인일·건축물 용도는 요구한다', () => {
+      const base = { propertyType: 'COMMERCIAL' as const, buildingUse: '제1종 근린생활시설', direction: { value: '남' as const, basis: '주된 출입구' } };
+      const relaxed = edit(sampleProject(), { ...base, location: { ...loc(), jibun: '', buildingDong: '' }, rooms: undefined, maintenanceFee: noMaintenance });
+      expect(codes(relaxed)).toEqual([]);
+      const strict = edit(sampleProject(), {
+        ...base,
+        buildingUse: '',
+        bathrooms: undefined,
+        direction: { basis: '' },
+        parking: { status: 'UNKNOWN', note: '' },
+        useApprovalDate: undefined,
+        floor: { exception: { applied: false, reason: '' } },
+      });
+      expect(codes(strict)).toEqual(expect.arrayContaining(['BUILDING_USE', 'BATHROOMS', 'DIRECTION', 'PARKING_UNKNOWN', 'USE_APPROVAL_DATE', 'FLOOR_TOTAL', 'FLOOR_CURRENT']));
+      expect(codes(strict)).not.toContain('ROOMS');
+    });
+
+    it('방향 기준은 입력받지 않고 유형별로 자동 표시한다: 주거용은 주실, 상가는 주된 출입구', () => {
+      const shop = edit(sampleProject(), { propertyType: 'COMMERCIAL', buildingUse: '판매시설', direction: { value: '남', basis: '' } });
+      expect(codes(shop)).toEqual([]);
+      expect(detailRows(shop.listing).find(([k]) => k === '방향')?.[1]).toBe('남향 (주된 출입구 기준)');
+      expect(detailRows(sampleProject().listing).find(([k]) => k === '방향')?.[1]).toBe('남향 (거실·안방 등 주실 기준)');
+    });
+
+    it('상가가 관리비를 입력했다면 미확인을 0원으로 처리하는 것은 막는다', () => {
+      const p = edit(sampleProject(), { propertyType: 'COMMERCIAL', buildingUse: '판매시설', maintenanceFee: { ...noMaintenance, monthlyKrw: 0 } });
+      expect(codes(p)).toContain('MAINTENANCE_UNKNOWN_AS_ZERO');
+    });
+
+    it('토지는 지목을 요구하고, 층·방·욕실·주차·방향·사용승인일·관리비·입주가능일·건물 정보는 요구하지 않는다', () => {
+      const land = {
+        propertyType: 'LAND' as const,
+        landCategory: '대',
+        location: { ...loc(), buildingDong: '', complexName: '', jibun: '' },
+        floor: { exception: { applied: false, reason: '' } },
+        rooms: undefined,
+        bathrooms: undefined,
+        useApprovalDate: undefined,
+        parking: { status: 'UNKNOWN' as const, note: '' },
+        direction: { basis: '' },
+        moveIn: { type: 'UNKNOWN' as const, immediateConfirmed: false },
+        maintenanceFee: noMaintenance,
+      };
+      expect(codes(edit(sampleProject(), land))).toEqual([]);
+      expect(codes(edit(sampleProject(), { ...land, landCategory: '' }))).toEqual(['LAND_CATEGORY']);
+    });
+
+    it('기타 유형은 소재지·면적·가격·거래 형태만 요구한다', () => {
+      const other = edit(sampleProject(), {
+        propertyType: 'OTHER',
+        location: { ...loc(), buildingDong: '', complexName: '', jibun: '' },
+        floor: { exception: { applied: false, reason: '' } },
+        rooms: undefined,
+        bathrooms: undefined,
+        useApprovalDate: undefined,
+        parking: { status: 'UNKNOWN', note: '' },
+        direction: { basis: '' },
+        moveIn: { type: 'UNKNOWN', immediateConfirmed: false },
+        maintenanceFee: noMaintenance,
+      });
+      expect(codes(other)).toEqual([]);
+    });
+
+    it('오피스텔·빌라는 방·욕실·층·방향·입주가능일을 요구한다 (주택·준주택)', () => {
+      for (const propertyType of ['OFFICETEL', 'VILLA'] as const) {
+        const c = codes(edit(sampleProject(), { propertyType, rooms: undefined, bathrooms: undefined, direction: { basis: '' }, moveIn: { type: 'UNKNOWN', immediateConfirmed: false }, floor: { exception: { applied: false, reason: '' } } }));
+        expect(c, propertyType).toEqual(expect.arrayContaining(['ROOMS', 'BATHROOMS', 'DIRECTION', 'MOVE_IN_UNKNOWN', 'FLOOR_TOTAL']));
+      }
+    });
+  });
+
+  it('아파트 외 유형은 주변 매물 비교 카드를 만들지 않고 사유를 남기며, 필수 표시는 유지한다', () => {
+    const p = edit(sampleProject(), { propertyType: 'OFFICETEL' });
+    const r = validateListingForExport(p);
+    expect(r.warnings.some((w) => w.code === 'COMPARISON_APARTMENT_ONLY')).toBe(true);
+    expect(r.blockingErrors).toEqual([]);
   });
 
   it('미확인 즉시입주·도보시간·우위 문구·중개보조원 표시를 차단한다', () => {

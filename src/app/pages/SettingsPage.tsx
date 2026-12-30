@@ -6,6 +6,7 @@ import type { CompatSettings, PublicProvider } from '../../lib/app-types';
 import { api, type PublicAiSettings } from '../api';
 import { ROLE_LABEL, useAuth } from '../auth';
 import { ChangePasswordForm } from '../components/ChangePasswordForm';
+import { YoutubeConnectCard } from '../components/YoutubeConnectCard';
 import { Alert, AlertDescription, AlertTitle } from '../components/ui/alert';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../components/ui/alert-dialog';
 import { Badge } from '../components/ui/badge';
@@ -365,7 +366,11 @@ const AiCard: React.FC<{ s: PublicAiSettings; apply: (s: PublicAiSettings) => vo
         <dl className="grid gap-4 text-sm sm:grid-cols-2">
           <div>
             <dt className="font-medium">외부 전송 확인</dt>
-            <dd className="mt-1 text-muted-foreground">{s.consentAcknowledged ? '확인함' : '아직 확인 전 — 처음 생성할 때 안내가 표시됩니다'}. 공급자를 바꾸면 다시 확인합니다.</dd>
+            <dd className="mt-1 text-muted-foreground">
+              <span className="block">사진 전송 확인: {s.consentAcknowledged ? '확인함' : '아직 — 처음 생성할 때 안내가 표시됩니다'}</span>
+              <span className="block">매물 메모 전송 확인: {s.textConsentAcknowledged ? '확인함' : '아직 — 처음 메모를 분석할 때 안내가 표시됩니다'}</span>
+              <span className="block">공급자를 바꾸면 다시 확인합니다.</span>
+            </dd>
           </div>
           <div>
             <dt className="font-medium">서버 네트워크 경로</dt>
@@ -393,6 +398,19 @@ export const SettingsPage: React.FC = () => {
   }, []);
   React.useEffect(load, [load]);
 
+  // Google 인증을 마치고 돌아오면 #/settings?youtube=connected|error&reason=... 로 온다. 결과를 알리고 주소를 정리한다.
+  React.useEffect(() => {
+    const hash = window.location.hash;
+    const q = hash.indexOf('?');
+    if (q < 0) return;
+    const params = new URLSearchParams(hash.slice(q + 1));
+    const result = params.get('youtube');
+    if (!result) return;
+    if (result === 'connected') toast.success('YouTube 채널을 연결했습니다');
+    else toast.error(`YouTube 채널을 연결하지 못했습니다${params.get('reason') ? `: ${params.get('reason')}` : ''}`, { duration: 10000 });
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#/settings`);
+  }, []);
+
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-5">
       <div>
@@ -419,6 +437,8 @@ export const SettingsPage: React.FC = () => {
       ) : null}
       {s ? <AiCard s={s} apply={setS} reload={load} /> : null}
       {s && s.compat !== undefined ? <CompatCard key={JSON.stringify(s.compat)} s={s} compat={s.compat} apply={setS} /> : null}
+
+      <YoutubeConnectCard />
 
       <Card>
         <CardHeader>

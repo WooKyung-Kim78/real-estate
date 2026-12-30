@@ -1,8 +1,9 @@
 import * as React from 'react';
 import { toast } from 'sonner';
-import { ArrowLeftIcon, BracesIcon, FlaskConicalIcon, Loader2Icon, MoreHorizontalIcon, SaveIcon } from 'lucide-react';
+import { ArrowLeftIcon, BellIcon, BracesIcon, FlaskConicalIcon, Loader2Icon, MoreHorizontalIcon, SaveIcon } from 'lucide-react';
 import { invalidateApprovalIfChanged } from '../../lib/approval';
 import { parseProject, type Project } from '../../lib/schema';
+import { validateListingForExport } from '../../lib/validate';
 import type { WorkflowStatus } from '../../lib/app-types';
 import { api } from '../api';
 import { ApprovalTab } from '../ApprovalTab';
@@ -10,6 +11,8 @@ import { CompareTab } from '../CompareTab';
 import { ListingTab } from '../ListingTab';
 import { PhotosTab } from '../PhotosTab';
 import { PreviewTab } from '../PreviewTab';
+import { IssueCardsDialog, type EditorTab } from '../components/IssueCards';
+import { splitIssues } from '../../lib/issues';
 import { WorkflowSelect } from '../components/status';
 import { Alert, AlertDescription, AlertTitle } from '../components/ui/alert';
 import { Badge } from '../components/ui/badge';
@@ -104,6 +107,17 @@ const Editor: React.FC<{ id: string; initial: Loaded }> = ({ id, initial }) => {
 
   useBlocker(dirty);
 
+  // 게시 차단 사유는 입력할 때마다 다시 계산해 상단 알람에 반영한다. 저장하면 알람 배너를 켠다.
+  const [issuesOpen, setIssuesOpen] = React.useState(false);
+  const [alarmOn, setAlarmOn] = React.useState(false);
+  const validation = React.useMemo(() => validateListingForExport(project, { now: new Date() }), [project]);
+  const issueCount = splitIssues(validation.blockingErrors).blocking.length;
+  const gotoTab = (t: EditorTab) => {
+    setTab(t);
+    setIssuesOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   // 가격·사진·거래 상태·비교 자료·조건이 바뀌면 기존 승인을 즉시 무효화한다
   const projectRef = React.useRef(project);
   const replace = React.useCallback((next: Project) => {
@@ -122,10 +136,15 @@ const Editor: React.FC<{ id: string; initial: Loaded }> = ({ id, initial }) => {
     try {
       const r = await api.saveProject(id, project);
       const parsed = parseProject(r.project);
+      const saved = parsed.project ?? project;
       if (parsed.project) setProject(parsed.project);
       if (r.summary?.workflowStatus) setWorkflowStatus(r.summary.workflowStatus);
       setDirty(false);
-      toast.success(`저장했습니다${r.approvalInvalidated ? ' (승인 무효화됨)' : ''}`);
+      setAlarmOn(true);
+      const blocking = splitIssues(validateListingForExport(saved, { now: new Date() }).blockingErrors).blocking.length;
+      if (blocking > 0)
+        toast.warning(`저장했습니다${r.approvalInvalidated ? ' (승인 무효화됨)' : ''} — 게시 차단 사유 ${blocking}건`, { action: { label: '사유 보기', onClick: () => setIssuesOpen(true) } });
+      else toast.success(`저장했습니다${r.approvalInvalidated ? ' (승인 무효화됨)' : ''}`);
       return parsed.project ?? null;
     } catch (e) {
       notify(`저장 실패: ${errorMessage(e)}`);
@@ -192,6 +211,9 @@ const Editor: React.FC<{ id: string; initial: Loaded }> = ({ id, initial }) => {
           <h1 className="min-w-0 flex-1 truncate text-lg font-semibold">{title}</h1>
           {dirty ? <Badge variant="warning">저장 안 됨</Badge> : <Badge variant="muted">저장됨</Badge>}
           <WorkflowSelect value={workflowStatus} onChange={(s) => void changeStatus(s)} label="작업 상태" disabled={statusBusy} />
+          <Button variant={issueCount ? 'destructive' : 'outline'} size="sm" onClick={() => setIssuesOpen(true)} aria-label={`게시 차단 사유 ${issueCount}건 보기`} data-testid="issue-alarm">
+            <BellIcon /> 차단 {issueCount}
+          </Button>
           <Button onClick={() => void save()} disabled={saving}>
             {saving ? <Loader2Icon className="animate-spin" /> : <SaveIcon />} 저장
           </Button>
@@ -216,6 +238,18 @@ const Editor: React.FC<{ id: string; initial: Loaded }> = ({ id, initial }) => {
         </div>
       </div>
 
+      {alarmOn && issueCount > 0 ? (
+        <Alert variant="destructive" data-testid="issue-banner">
+          <BellIcon />
+          <AlertTitle>게시 차단 사유가 {issueCount}건 있습니다</AlertTitle>
+          <AlertDescription>
+            <p>{splitIssues(validation.blockingErrors).blocking[0]?.message}{issueCount > 1 ? ` 외 ${issueCount - 1}건` : ''}</p>
+            <Button size="sm" variant="outline" onClick={() => setIssuesOpen(true)}>
+              사유를 카드로 보기
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ) : null}
       {workflowStatus === 'deleted' ? (
         <Alert variant="info">
           <AlertDescription>삭제 상태의 매물입니다. 목록에서 복원하거나 위의 작업 상태를 바꿀 수 있습니다.</AlertDescription>
@@ -254,9 +288,11 @@ const Editor: React.FC<{ id: string; initial: Loaded }> = ({ id, initial }) => {
           <ApprovalTab {...props} projectId={id} save={save} />
         </TabsContent>
         <TabsContent value="preview" className="legacy">
-          <PreviewTab {...props} />
+          <PreviewTab {...props} projectId={id} save={save} />
         </TabsContent>
       </Tabs>
+
+      <IssueCardsDialog open={issuesOpen} onOpenChange={setIssuesOpen} blockingErrors={validation.blockingErrors} warnings={validation.warnings} onGoto={gotoTab} />
 
       <Dialog open={jsonOpen} onOpenChange={setJsonOpen}>
         <DialogContent className="sm:max-w-3xl">

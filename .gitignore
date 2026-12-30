@@ -8,3 +8,7 @@ public/local-media/
 .env
 .env.*
 !.env.example
+# 글꼴 파일은 라이선스를 확인한 뒤에만 저장소에 올린다 (README 참고)
+public/fonts/*.ttf
+public/fonts/*.otf
+public/fonts/*.woff2

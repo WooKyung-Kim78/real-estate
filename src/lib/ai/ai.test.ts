@@ -5,9 +5,9 @@ import type { Photo, Project } from '../schema';
 import { validateListingForExport } from '../validate';
 import { BATCH_DEFAULTS, failedIds, runBatch } from './batch';
 import { aiSendEligibility, applyDraftResult, applyDraftToCaption, editDraft, guardCaptionResult, imageVersionOf, makeDraft, parseModelJson, selectBatchTargets } from './guard';
-import { CaptionError, PhotoCaptionResultSchema } from './types';
+import { CaptionError, PhotoCaptionResultSchema, type PhotoCaptionResult } from './types';
 
-const good: { caption: string; description: string; needsReview: boolean; reviewReason: string | null } = { caption: '싱크대 옆으로 이어지는 조리대', description: '주방 싱크대 옆으로 조리대가 이어져 있습니다.', needsReview: false, reviewReason: null };
+const good: PhotoCaptionResult = { caption: '싱크대 옆으로 이어지는 조리대', description: '주방 싱크대 옆으로 조리대가 이어져 있습니다.', needsReview: false, reviewReason: null, spaceLabel: null, noteFactsUsed: [] };
 
 function withAi(p: Project, photoId: string, fn: (x: Photo) => Photo): Project {
   return { ...p, photos: p.photos.map((x) => (x.photoId === photoId ? fn(x) : x)) };

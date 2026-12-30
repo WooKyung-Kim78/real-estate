@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { AiDraftSchema } from './ai/types';
+import { AiDraftSchema, SPACE_LABELS } from './ai/types';
+import { DEFAULT_FONT, FONT_IDS } from './fonts';
 
 /**
  * 도메인 스키마. 편집 중인 초안도 표현할 수 있도록 구조 검증은 느슨하게 두고,
@@ -12,7 +13,7 @@ export const dateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'YYYY-MM-DD 형�
 export const DealTypeSchema = z.enum(['SALE', 'JEONSE', 'MONTHLY_RENT']);
 export type DealType = z.infer<typeof DealTypeSchema>;
 
-export const PropertyTypeSchema = z.enum(['APARTMENT', 'OFFICETEL', 'COMMERCIAL', 'LAND', 'OTHER']);
+export const PropertyTypeSchema = z.enum(['APARTMENT', 'OFFICETEL', 'VILLA', 'COMMERCIAL', 'LAND', 'OTHER']);
 export type PropertyType = z.infer<typeof PropertyTypeSchema>;
 
 const ExceptionSchema = z.object({
@@ -21,7 +22,7 @@ const ExceptionSchema = z.object({
 });
 export type ExceptionRecord = z.infer<typeof ExceptionSchema>;
 
-export const SPACE_LABELS = ['거실', '주방', '침실', '욕실', '현관', '발코니', '드레스룸', '기타 실내'] as const;
+export { SPACE_LABELS };
 
 export const PhotoSchema = z.object({
   photoId: z.string().min(1),
@@ -117,6 +118,10 @@ export const ListingSchema = z.object({
     })
     .default({}),
   exclusiveAreaM2: z.number().optional(),
+  /** 건축물 용도(건축법 시행령 별표 1: 근린생활시설·판매시설 등). 상가는 필수 (고시 제6조제4호). 기본값을 두지 않아 기존 승인 해시가 바뀌지 않는다 */
+  buildingUse: z.string().optional(),
+  /** 토지대장의 지목 (전·답·대 등). 토지는 필수 (고시 제5조제4호) */
+  landCategory: z.string().optional(),
   salePriceManwon: z.number().optional(),
   jeonseDepositManwon: z.number().optional(),
   monthlyDepositManwon: z.number().optional(),
@@ -281,6 +286,46 @@ export const ApprovalSchema = z.object({
 });
 export type Approval = z.infer<typeof ApprovalSchema>;
 
+/** 매물 메모(AI 정리)에서 가져온 사진 관련 사실. 원문 메모는 보관하지 않는다. 사진 자막 초안의 참고 자료로만 쓰이며 승인 버전에는 포함되지 않는다. */
+export const IntakeSchema = z.object({
+  analyzedAt: z.string().default(''),
+  provider: z.string().default(''),
+  model: z.string().default(''),
+  photoFacts: z.array(z.object({ space: z.enum(SPACE_LABELS), text: z.string().min(1).max(60) })).max(20).default([]),
+  /** 항목으로 옮기지 못한 메모(연세·렌트 조건 등)와 사용자가 적은 내부 메모. 영상·설명란에는 쓰이지 않으며 승인 버전에도 포함되지 않는다 */
+  notes: z.array(z.string().min(1).max(200)).max(12).default([]),
+});
+export type Intake = z.infer<typeof IntakeSchema>;
+
+/** 영상 소리: 배경 음악(public/music 의 파일)과 아나운서 음성(장면별로 미리 만들어 저장한 클립). 승인 대상 버전에는 포함되지 않는다. */
+export const MUSIC_FILE_RE = /^[\w.-]{1,80}\.(?:mp3|wav|m4a|ogg)$/i;
+export const DEFAULT_MUSIC = 'bright-morning.wav';
+export const NarrationClipSchema = z.object({
+  /** 장면 낭독 문장의 해시. 문장이 바뀌면 이 클립은 쓰이지 않는다 */
+  textHash: z.string().min(1).max(40),
+  src: z.string().min(1).max(100),
+  seconds: z.number().positive().max(120),
+});
+export const AudioSchema = z
+  .object({
+    music: z
+      .object({
+        id: z.string().regex(MUSIC_FILE_RE).nullable().default(DEFAULT_MUSIC),
+        volume: z.number().min(0).max(1).default(0.18),
+      })
+      .default({}),
+    narration: z
+      .object({
+        enabled: z.boolean().default(false),
+        voice: z.string().max(100).default(''),
+        generatedAt: z.string().default(''),
+        clips: z.array(NarrationClipSchema).max(40).default([]),
+      })
+      .default({}),
+  })
+  .default({});
+export type AudioConfig = z.infer<typeof AudioSchema>;
+
 export const ProjectSchema = z.object({
   schemaVersion: z.literal(1).default(1),
   listing: ListingSchema,
@@ -288,6 +333,10 @@ export const ProjectSchema = z.object({
   photos: z.array(PhotoSchema).default([]),
   comparison: ComparisonConfigSchema.default({}),
   approval: ApprovalSchema.optional(),
+  intake: IntakeSchema.optional(),
+  /** 영상 글씨체 (표시 방식이며 승인 대상 버전에는 포함되지 않는다) */
+  videoFont: z.enum(FONT_IDS).default(DEFAULT_FONT),
+  audio: AudioSchema,
 });
 export type Project = z.infer<typeof ProjectSchema>;
 

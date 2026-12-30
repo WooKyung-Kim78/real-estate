@@ -1,6 +1,8 @@
 import type { ComparisonCard } from './compare/cards';
 import { DEAL_LABEL, formatArea } from './format';
 import { conditionRows, detailRows, officeRows, regionText, type FactRow } from './facts';
+import { areaShort } from './property';
+import { findClip, sceneNarrationText, type SceneClip } from './narration';
 import { motionSequence, type PhotoMotion } from './motion';
 import type { Photo, Project } from './schema';
 
@@ -15,6 +17,8 @@ const INFO = 5 * FPS;
 const COMPARE = 7 * FPS;
 const OFFICE = 5 * FPS;
 const MAX_ROWS_PER_CARD = 5;
+/** 장면이 시작된 뒤 음성이 나오기까지의 여유(프레임) */
+export const NARRATION_DELAY = 8;
 
 export type Scene =
   | { type: 'intro'; photo: Photo; headline: string; subline: string; motion: PhotoMotion }
@@ -24,7 +28,7 @@ export type Scene =
   | { type: 'compare'; card: ComparisonCard }
   | { type: 'office'; rows: FactRow[] };
 
-export type TimedScene = Scene & { from: number; duration: number };
+export type TimedScene = Scene & { from: number; duration: number; narration?: SceneClip };
 
 export interface Storyboard {
   scenes: TimedScene[];
@@ -48,7 +52,7 @@ export function buildStoryboard(project: Project, cards: ComparisonCard[]): Stor
   const warnings: string[] = [];
   const photos = project.photos.filter((p) => p.useInVideo).sort((a, b) => a.order - b.order);
   const l = project.listing;
-  const scenes: { scene: Scene; duration: number; kind: 'fixed' | 'photo' }[] = [];
+  const scenes: { scene: Scene; duration: number; kind: 'fixed' | 'photo'; narration?: SceneClip }[] = [];
   // 사진마다 랜덤(고정 시드) 모션. 같은 사진 구성이면 항상 같은 결과라 미리보기와 렌더가 일치한다
   const motions = motionSequence(photos.map((p) => p.photoId));
 
@@ -60,7 +64,7 @@ export function buildStoryboard(project: Project, cards: ComparisonCard[]): Stor
         type: 'intro',
         photo: photos[0],
         headline: regionText(l) || '소재지 확인 불가',
-        subline: `${DEAL_LABEL[l.dealType]} · 전용 ${formatArea(l.exclusiveAreaM2)}`,
+        subline: `${DEAL_LABEL[l.dealType]} · ${areaShort(l.propertyType)} ${formatArea(l.exclusiveAreaM2)}`,
         motion: motions[0],
       },
     });
@@ -84,6 +88,19 @@ export function buildStoryboard(project: Project, cards: ComparisonCard[]): Stor
     if (fixedTotal() + per * photoScenes.length < MIN_TOTAL) per = fit(2.5 * FPS, 9 * FPS) || per;
     photoScenes.forEach((s) => (s.duration = per));
   }
+  // 아나운서 음성: 현재 문장·목소리와 일치하는 클립이 있는 장면은 음성이 끝날 때까지(앞뒤 여유 포함) 길이를 늘린다
+  if (project.audio.narration.enabled) {
+    let missing = 0;
+    for (const s of scenes) {
+      const text = sceneNarrationText(s.scene, project);
+      const clip = findClip(project, text);
+      if (clip) {
+        s.narration = clip;
+        s.duration = Math.max(s.duration, Math.ceil((clip.seconds + 0.5) * FPS) + NARRATION_DELAY);
+      } else if (text) missing++;
+    }
+    if (missing) warnings.push(`아나운서 음성이 없거나 최신이 아닌 장면이 ${missing}개 있습니다 (해당 장면은 음성 없이 나옵니다). 음성을 다시 만드세요.`);
+  }
   // 아직 짧으면 정보 카드를 늘려 읽을 시간을 확보
   let total = scenes.reduce((a, s) => a + s.duration, 0);
   if (total < MIN_TOTAL) {
@@ -97,7 +114,7 @@ export function buildStoryboard(project: Project, cards: ComparisonCard[]): Stor
 
   let from = 0;
   const timed: TimedScene[] = scenes.map((s) => {
-    const t = { ...s.scene, from, duration: s.duration } as TimedScene;
+    const t = { ...s.scene, from, duration: s.duration, ...(s.narration ? { narration: s.narration } : {}) } as TimedScene;
     from += s.duration;
     return t;
   });

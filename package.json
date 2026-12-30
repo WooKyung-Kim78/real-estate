@@ -6,6 +6,7 @@
         "test": "vitest run",
         "typecheck": "tsc --noEmit",
         "samples": "tsx scripts/make-samples.ts",
+        "music": "tsx scripts/make-music.ts",
         "stills": "tsx scripts/stills.ts",
         "studio": "remotion studio src/remotion/index.ts",
         "render": "tsx scripts/render.ts",

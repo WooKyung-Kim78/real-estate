@@ -1,13 +1,14 @@
 import type { ProjectSummary, WorkflowStatus } from './app-types';
 import { changedVersions } from './approval';
 import { DEAL_LABEL, formatArea, formatManwon } from './format';
+import { areaShort } from './property';
 import type { Project } from './schema';
 
 /** 목록 화면용 요약. 매물 내용 전체가 아니라 목록에 필요한 값만 담는다. */
 export function projectTitle(project: Project): string {
   const l = project.listing;
   const name = l.location.complexName.trim() || [l.location.sigungu, l.location.legalDong].filter(Boolean).join(' ') || l.listingId;
-  return l.exclusiveAreaM2 ? `${name} · 전용 ${formatArea(l.exclusiveAreaM2)}` : name;
+  return l.exclusiveAreaM2 ? `${name} · ${areaShort(l.propertyType)} ${formatArea(l.exclusiveAreaM2)}` : name;
 }
 
 export function priceText(project: Project): string {

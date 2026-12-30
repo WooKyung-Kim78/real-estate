@@ -70,7 +70,7 @@ describe('YouTube 제목·설명란 초안', () => {
     const y = generateYoutubeCopy(p);
     expect(y.title.length).toBeLessThanOrEqual(100);
     expect(y.title).toContain('가상한빛아파트');
-    for (const s of ['이 매물 호가', '최근 신고 실거래 참고', '유효 5건', '전용 84.97㎡ ±5㎡', '최근 90일', '조회일 2026년 12월 29일', '국토교통부 실거래가 공개시스템 CSV', '등록번호: 11000-2026-00001', '개업공인중개사: 김가상', '남향 (거실 기준)'])
+    for (const s of ['이 매물 호가', '최근 신고 실거래 참고', '유효 5건', '전용 84.97㎡ ±5㎡', '최근 90일', '조회일 2026년 12월 29일', '국토교통부 실거래가 공개시스템 CSV', '등록번호: 11000-2026-00001', '개업공인중개사: 김가상', '남향 (거실·안방 등 주실 기준)'])
       expect(y.description).toContain(s);
     expect(y.warnings).toEqual([]);
   });

@@ -107,6 +107,8 @@ export function csrfOk(req: http.IncomingMessage, cfg: HttpConfig): boolean {
     const o = new URL(origin);
     const host = hostOf(String(req.headers.host ?? ''));
     if (hostOf(o.host) === host) return true;
+    // 개발: Vite 프록시가 Host 를 API 포트로 바꾸므로 루프백 출처끼리는 허용한다(운영에서는 적용 안 함)
+    if (!cfg.production && isLoopbackHost(o.hostname) && isLoopbackHost(host.replace(/:\d+$/, ''))) return true;
     return !!cfg.appOrigin && hostOf(o.host) === hostOf(new URL(cfg.appOrigin).host);
   } catch {
     return false;

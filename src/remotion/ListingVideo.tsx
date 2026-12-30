@@ -1,15 +1,46 @@
-import React, { useMemo } from 'react';
-import { AbsoluteFill, Img, Sequence, interpolate, staticFile, useCurrentFrame } from 'remotion';
+import React, { useEffect, useMemo, useState } from 'react';
+import { AbsoluteFill, Audio, Img, Sequence, continueRender, delayRender, interpolate, staticFile, useCurrentFrame } from 'remotion';
 import type { ComparisonCard } from '../lib/compare/cards';
 import type { FactRow } from '../lib/facts';
 import { planRender, type ExportMode, type RenderPlan } from '../lib/exportGuard';
+import { fontOption, fontStack, SYSTEM_FONT_STACK, type FontId } from '../lib/fonts';
+import { LAST_FADE_OUT, OVERLAP, overlayManifest } from '../lib/fastPlan';
 import { motionAt, type PhotoMotion } from '../lib/motion';
 import { isUserMedia, userMediaFile } from '../lib/media';
+import { propertyShortLabel } from '../lib/property';
 import type { Photo, Project } from '../lib/schema';
-import type { TimedScene } from '../lib/storyboard';
+import { NARRATION_DELAY, type TimedScene } from '../lib/storyboard';
 
-/** 한글 로컬(시스템) 폰트만 사용한다. 외부 웹폰트를 내려받지 않는다. */
-export const FONT = '"Malgun Gothic", "맑은 고딕", "Noto Sans KR", "Apple SD Gothic Neo", sans-serif';
+/** 시스템 한글 폰트 묶음 (글씨체를 고르지 않았거나 글꼴 파일이 없을 때의 대체) */
+export const FONT = SYSTEM_FONT_STACK;
+
+/**
+ * 선택한 글씨체의 글꼴 파일(public/fonts)을 렌더·미리보기 전에 불러온다. 렌더 중에는 delayRender 로 첫 프레임 전에 끝낸다.
+ * 파일이 없거나 불러오지 못해도 렌더를 막지 않고 시스템 한글 폰트로 이어진다.
+ */
+function useVideoFont(id: FontId | undefined) {
+  const opt = fontOption(id);
+  const [handle] = useState(() => (opt.files.length ? delayRender(`video-font:${opt.id}`) : null));
+  useEffect(() => {
+    let released = false;
+    const release = () => {
+      if (handle !== null && !released) {
+        released = true;
+        continueRender(handle);
+      }
+    };
+    if (!opt.family || !opt.files.length) return release();
+    Promise.all(
+      opt.files.map(async (f) => {
+        const face = new FontFace(opt.family!, `url(${staticFile(f.file)})`, { weight: String(f.weight) });
+        await face.load();
+        document.fonts.add(face);
+      }),
+    )
+      .catch(() => undefined)
+      .finally(release);
+  }, [opt.id]);
+}
 
 export type ListingVideoProps = {
   project: Project;
@@ -26,7 +57,9 @@ const useMediaSrc = (src: string) => {
 
 const C = { bg: '#0b1220', panel: '#16213a', text: '#ffffff', muted: '#a9b6d0', accent: '#ffd166', warn: '#ff8a8a' };
 // 쇼츠 하단·우측 UI 와 겹치지 않도록 내용은 이 안전 영역 안에 둔다
-const SAFE = { left: 64, right: 130, top: 150 };
+const SAFE = { left: 64, right: 130, top: 280 };
+// 유튜브 숏츠는 상단(뒤로가기·검색·재생 위치), 하단(채널명·구독 버튼·제목), 우측(좋아요·공유)을 UI가 덮는다. 필수표시와 자막은 그 안쪽에 둔다
+const BOTTOM = { footer: 600, caption: 760, card: 560 };
 
 export const ListingVideo: React.FC<ListingVideoProps> = ({ project, requestedMode, mediaBase }) => {
   const plan = useMemo(() => planRender(project, requestedMode), [project, requestedMode]);
@@ -38,12 +71,43 @@ export const ListingVideo: React.FC<ListingVideoProps> = ({ project, requestedMo
 };
 
 /** 장면 전환: 다음 장면이 앞 장면 위로 이 프레임 수 동안 서서히 나타난다 (앞 장면은 그만큼 더 길게 유지) */
-export const OVERLAP = 12;
+export { OVERLAP };
+
+/**
+ * 빠른 렌더용 ‘글씨만’ 모드. 사진·장면 전환·소리는 sharp/FFmpeg 가 처리하므로 여기서는
+ * 사진을 그리지 않고(그라데이션만) 장면 불투명도도 1 로 둔다. 같은 컴포넌트를 쓰므로 글자 모양은 미리보기와 같다.
+ */
+const OverlayModeContext = React.createContext(false);
+
+/** 장면 시작 직후(NARRATION_DELAY 프레임 뒤) 아나운서 음성을 재생한다 */
+const NarrationAudio: React.FC<{ src: string }> = ({ src }) => {
+  const url = useMediaSrc(src);
+  return (
+    <Sequence from={NARRATION_DELAY} layout="none">
+      <Audio src={url} />
+    </Sequence>
+  );
+};
+
+/** 배경 음악: 영상 전체 길이에 걸쳐 반복 재생하고 처음·끝은 부드럽게 줄인다. 음성이 있는 영상은 음악을 한 단계 낮춘다. */
+const Music: React.FC<{ file: string; volume: number; frames: number; underNarration: boolean }> = ({ file, volume, frames, underNarration }) => {
+  const base = underNarration ? volume * 0.6 : volume;
+  return (
+    <Audio
+      src={staticFile(`music/${file}`)}
+      loop
+      volume={(f) => base * interpolate(f, [0, 30, Math.max(31, frames - 45), Math.max(32, frames)], [0, 1, 1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })}
+    />
+  );
+};
 
 const VideoFromPlan: React.FC<{ project: Project; plan: RenderPlan }> = ({ project, plan }) => {
   const scenes = plan.storyboard.scenes;
+  useVideoFont(project.videoFont);
+  const music = project.audio.music;
   return (
-    <AbsoluteFill style={{ background: C.bg, fontFamily: FONT, color: C.text }}>
+    <AbsoluteFill style={{ background: C.bg, fontFamily: fontStack(project.videoFont), color: C.text }}>
+      {music.id && music.volume > 0 ? <Music file={music.id} volume={music.volume} frames={plan.storyboard.totalFrames} underNarration={scenes.some((s) => s.narration)} /> : null}
       {scenes.map((s, i) => {
         const last = i === scenes.length - 1;
         const total = s.duration + (last ? 0 : OVERLAP);
@@ -60,10 +124,12 @@ const VideoFromPlan: React.FC<{ project: Project; plan: RenderPlan }> = ({ proje
 
 const SceneView: React.FC<{ scene: TimedScene; project: Project; total: number; first: boolean; last: boolean }> = ({ scene, project, total, first, last }) => {
   const f = useCurrentFrame();
-  const fadeIn = first ? 1 : interpolate(f, [0, OVERLAP], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
-  const fadeOut = last ? interpolate(f, [total - 8, total], [1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' }) : 1;
+  const overlayMode = React.useContext(OverlayModeContext);
+  const fadeIn = overlayMode || first ? 1 : interpolate(f, [0, OVERLAP], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+  const fadeOut = !overlayMode && last ? interpolate(f, [total - LAST_FADE_OUT, total], [1, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' }) : 1;
   return (
     <AbsoluteFill style={{ opacity: fadeIn * fadeOut }}>
+      {scene.narration && !overlayMode ? <NarrationAudio src={scene.narration.src} /> : null}
       {scene.type === 'intro' && <IntroScene scene={scene} project={project} total={total} />}
       {scene.type === 'photo' && <PhotoScene scene={scene} project={project} total={total} />}
       {scene.type === 'conditions' && <InfoScene title="거래 조건" rows={scene.rows} part={scene.part} parts={scene.parts} />}
@@ -81,19 +147,22 @@ const SceneView: React.FC<{ scene: TimedScene; project: Project; total: number; 
  */
 const PhotoFrame: React.FC<{ photo: Photo; motion: PhotoMotion; total: number }> = ({ photo, motion, total }) => {
   const f = useCurrentFrame();
+  const overlayMode = React.useContext(OverlayModeContext);
   const m = motionAt(motion, f / Math.max(1, total - 1));
   const src = useMediaSrc(photo.src);
   return (
-    <AbsoluteFill style={{ background: '#000', overflow: 'hidden' }}>
-      <Img
-        src={src}
-        style={{
-          position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover',
-          objectPosition: `${m.posX}% ${m.posY}%`,
-          transform: `translate(${m.tx}%, ${m.ty}%) scale(${m.scale})`,
-          transformOrigin: '50% 50%', willChange: 'transform',
-        }}
-      />
+    <AbsoluteFill style={{ background: overlayMode ? 'transparent' : '#000', overflow: 'hidden' }}>
+      {overlayMode ? null : (
+        <Img
+          src={src}
+          style={{
+            position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover',
+            objectPosition: `${m.posX}% ${m.posY}%`,
+            transform: `translate(${m.tx}%, ${m.ty}%) scale(${m.scale})`,
+            transformOrigin: '50% 50%', willChange: 'transform',
+          }}
+        />
+      )}
       <div style={{ position: 'absolute', left: 0, right: 0, top: 0, height: 520, background: 'linear-gradient(to bottom, rgba(0,0,0,0.55), rgba(0,0,0,0))' }} />
       <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 980, background: 'linear-gradient(to bottom, rgba(0,0,0,0), rgba(0,0,0,0.78))' }} />
     </AbsoluteFill>
@@ -105,7 +174,7 @@ const Chip: React.FC<{ children: React.ReactNode; size?: number; bg?: string; co
 );
 
 const Footer: React.FC<{ project: Project }> = ({ project }) => (
-  <div style={{ position: 'absolute', left: 0, right: 0, bottom: 330, padding: `18px ${SAFE.right}px 18px ${SAFE.left}px`, fontSize: 38, fontWeight: 700, lineHeight: 1.35, textShadow: '0 2px 14px rgba(0,0,0,0.95), 0 0 4px rgba(0,0,0,0.9)' }}>
+  <div style={{ position: 'absolute', left: 0, right: 0, bottom: BOTTOM.footer, padding: `18px ${SAFE.right}px 18px ${SAFE.left}px`, fontSize: 38, fontWeight: 700, lineHeight: 1.35, textShadow: '0 2px 14px rgba(0,0,0,0.95), 0 0 4px rgba(0,0,0,0.9)' }}>
     {project.office.name}
     <br />
     <span style={{ color: '#d6deef', fontSize: 34 }}>등록번호 {project.office.registrationNumber} · 개업공인중개사 {project.office.brokerName}</span>
@@ -115,8 +184,8 @@ const Footer: React.FC<{ project: Project }> = ({ project }) => (
 const IntroScene: React.FC<{ scene: Extract<TimedScene, { type: 'intro' }>; project: Project; total: number }> = ({ scene, project, total }) => (
   <AbsoluteFill>
     <PhotoFrame photo={scene.photo} motion={scene.motion} total={total} />
-    <div style={{ position: 'absolute', left: SAFE.left, right: SAFE.right, top: 190 }}>
-      <Chip size={44} bg={C.accent} color="#1a1a1a">{project.listing.propertyType === 'APARTMENT' ? '아파트' : '매물'}</Chip>
+    <div style={{ position: 'absolute', left: SAFE.left, right: SAFE.right, top: 300 }}>
+      <Chip size={44} bg={C.accent} color="#1a1a1a">{propertyShortLabel(project.listing.propertyType)}</Chip>
       <div style={{ marginTop: 24, fontSize: 92, fontWeight: 800, lineHeight: 1.15, textShadow: '0 4px 24px rgba(0,0,0,0.9)' }}>{scene.headline}</div>
       <div style={{ marginTop: 14, fontSize: 64, fontWeight: 700, textShadow: '0 4px 24px rgba(0,0,0,0.9)' }}>{scene.subline}</div>
     </div>
@@ -134,8 +203,9 @@ const PhotoScene: React.FC<{ scene: Extract<TimedScene, { type: 'photo' }>; proj
       <Chip size={40}>{scene.index} / {scene.total}</Chip>
     </div>
     {scene.photo.caption ? (
-      <div style={{ position: 'absolute', left: SAFE.left, right: SAFE.right, bottom: 520 }}>
-        <Chip size={46}>{scene.photo.caption}</Chip>
+      // 배지 배경 없이 글씨만, 가운데 정렬. 숏츠 우측 버튼과 겹치지 않도록 좌우 같은 여백을 둔다
+      <div style={{ position: 'absolute', left: 140, right: 140, bottom: BOTTOM.caption, textAlign: 'center', fontSize: 62, fontWeight: 800, lineHeight: 1.35, wordBreak: 'keep-all', textShadow: '0 3px 16px rgba(0,0,0,0.95), 0 0 6px rgba(0,0,0,0.9)' }}>
+        {scene.photo.caption}
       </div>
     ) : null}
     <Footer project={project} />
@@ -143,7 +213,7 @@ const PhotoScene: React.FC<{ scene: Extract<TimedScene, { type: 'photo' }>; proj
 );
 
 const Card: React.FC<{ title: string; sub?: string; children: React.ReactNode }> = ({ title, sub, children }) => (
-  <AbsoluteFill style={{ background: `linear-gradient(180deg, ${C.bg} 0%, ${C.panel} 100%)`, padding: `${SAFE.top}px ${SAFE.right}px 330px ${SAFE.left}px`, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+  <AbsoluteFill style={{ background: `linear-gradient(180deg, ${C.bg} 0%, ${C.panel} 100%)`, padding: `${SAFE.top}px ${SAFE.right}px ${BOTTOM.card}px ${SAFE.left}px`, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
     <div style={{ display: 'flex', alignItems: 'baseline', gap: 24, marginBottom: 44 }}>
       <div style={{ fontSize: 68, fontWeight: 800, color: C.accent }}>{title}</div>
       {sub ? <div style={{ fontSize: 40, color: C.muted }}>{sub}</div> : null}
@@ -226,3 +296,35 @@ const Watermark: React.FC<{ text: string }> = ({ text }) => (
     <div style={{ position: 'absolute', left: 0, right: 0, top: '46%', textAlign: 'center', whiteSpace: 'nowrap', fontSize: 100, fontWeight: 900, color: 'rgba(255,60,60,0.55)', transform: 'rotate(-18deg)', textShadow: '0 0 12px rgba(0,0,0,0.6)' }}>{text}</div>
   </AbsoluteFill>
 );
+
+export type ListingOverlayProps = ListingVideoProps;
+
+/**
+ * 빠른 렌더가 정지 화면(투명 PNG)을 한 번에 뽑을 때 쓰는 컴포지션. 프레임 번호 k 는 overlayManifest 의 k 번째 정지 화면
+ * (장면 번호 + 장면 시작 기준 프레임)이고, 마지막 다음 번호는 워터마크다. 사진은 그리지 않는다 (sharp 가 원본 사진으로 처리한다).
+ */
+export const ListingOverlay: React.FC<ListingOverlayProps> = ({ project, requestedMode }) => {
+  const plan = useMemo(() => planRender(project, requestedMode), [project, requestedMode]);
+  useVideoFont(project.videoFont);
+  const k = useCurrentFrame();
+  const manifest = useMemo(() => overlayManifest(plan.storyboard), [plan]);
+  const scenes = plan.storyboard.scenes;
+  const ref = manifest[k];
+  const s = ref ? scenes[ref.scene] : undefined;
+  const last = ref ? ref.scene === scenes.length - 1 : false;
+  const total = s ? s.duration + (last ? 0 : OVERLAP) : 0;
+  return (
+    <OverlayModeContext.Provider value>
+      <AbsoluteFill style={{ fontFamily: fontStack(project.videoFont), color: C.text }}>
+        {s && ref ? (
+          // 장면 안의 시간(ref.f)으로 그리도록 Sequence 로 시간을 옮긴다
+          <Sequence from={k - ref.f} layout="none">
+            <SceneView scene={s} project={project} total={total} first={ref.scene === 0} last={last} />
+          </Sequence>
+        ) : plan.watermark ? (
+          <Watermark text={plan.watermark} />
+        ) : null}
+      </AbsoluteFill>
+    </OverlayModeContext.Provider>
+  );
+};

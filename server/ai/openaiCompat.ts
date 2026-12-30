@@ -1,4 +1,4 @@
-import { CAPTION_INSTRUCTIONS, CAPTION_JSON_SCHEMA } from '../../src/lib/ai/instructions';
+import { captionTask } from '../../src/lib/ai/instructions';
 import { CaptionError, type VisionCaptionInput, type VisionCaptionProvider } from '../../src/lib/ai/types';
 import { toNetworkError } from './network';
 import { classifyOpenAiFailure } from './openai';
@@ -45,22 +45,17 @@ export function validateCompatInput(
 }
 
 export function buildCompatRequest(input: VisionCaptionInput, jsonMode: CompatConfig['jsonMode']): Record<string, unknown> {
-  const dataUrl = `data:${input.image.mimeType};base64,${Buffer.from(input.image.bytes).toString('base64')}`;
-  const label = input.spaceLabel ? `사용자가 확인한 공간 라벨: ${input.spaceLabel}` : '공간 라벨 없음';
-  const system = jsonMode === 'prompt' ? `${CAPTION_INSTRUCTIONS}\n\n다른 텍스트 없이 위 형식의 JSON 객체 하나만 출력하세요.` : CAPTION_INSTRUCTIONS;
+  const t = input.task ?? captionTask(input);
+  const system = jsonMode === 'prompt' ? `${t.instructions}\n\n다른 텍스트 없이 위 형식의 JSON 객체 하나만 출력하세요.` : t.instructions;
+  const content: Record<string, unknown>[] = [{ type: 'text', text: t.userText }];
+  if (input.image) content.push({ type: 'image_url', image_url: { url: `data:${input.image.mimeType};base64,${Buffer.from(input.image.bytes).toString('base64')}` } });
   return {
     model: input.model,
     messages: [
       { role: 'system', content: system },
-      {
-        role: 'user',
-        content: [
-          { type: 'text', text: `${label}\n이 사진 1장의 자막 초안을 작성하세요.` },
-          { type: 'image_url', image_url: { url: dataUrl } },
-        ],
-      },
+      { role: 'user', content },
     ],
-    ...(jsonMode === 'json_schema' ? { response_format: { type: 'json_schema', json_schema: { name: 'photo_caption', strict: true, schema: CAPTION_JSON_SCHEMA } } } : {}),
+    ...(jsonMode === 'json_schema' ? { response_format: { type: 'json_schema', json_schema: { name: t.name, strict: true, schema: t.schema } } } : {}),
   };
 }
 
