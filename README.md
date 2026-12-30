@@ -13,6 +13,15 @@
 
 필요: Node.js 22.15 이상(시작 스크립트의 `--use-system-ca`·`--env-file-if-exists` 옵션 때문), 렌더용 브라우저 — Windows는 설치된 Google Chrome 또는 Edge, Linux 서버는 Remotion이 내려받는 Chrome Headless Shell 또는 직접 설치한 Google Chrome(10장 참고).
 
+**Windows에서 더블클릭으로 설치·실행:**
+
+1. GitHub 저장소에서 **Code → Download ZIP**으로 내려받아 압축을 푼다.
+2. `package.json`이 있는 폴더에서 [설치.bat](./설치.bat)을 더블클릭한다. Node.js가 없으면 `Y`를 눌러 WinGet으로 **Node.js 24 LTS**를 설치한다(Windows 설치 확인 창이 뜰 수 있다). 설치가 끝나면 창을 닫고 [설치.bat](./설치.bat)을 다시 실행한다. WinGet이 없거나 설치가 실패하면 [Node.js 공식 사이트](https://nodejs.org/en/download)에서 24 LTS를 직접 설치한다. 이미 호환 버전이 설치돼 있으면 그대로 쓴다.
+   앱의 첫 설치 때 메모장이 열리면 `ADMIN_INITIAL_PASSWORD=` 뒤에 영문과 숫자를 섞은 10자 이상의 임시 비밀번호를 적고 저장한다. 기존 `.env` 파일은 덮어쓰지 않는다.
+3. [실행.bat](./실행.bat)을 더블클릭하고, 준비가 되면 브라우저에서 <http://127.0.0.1:5273>을 연다. `admin`과 임시 비밀번호로 로그인하고 첫 로그인 때 비밀번호를 변경한다. 다음부터는 `실행.bat`만 열면 된다. 사용 중에는 실행 창을 닫지 않고, 종료는 `Ctrl+C`로 한다.
+
+**PowerShell에서 직접 설치하려면** 프로젝트 폴더로 이동해서 아래 명령을 실행하고, 4장의 앱 실행 안내를 따른다.
+
 ```powershell
 cd C:\Temp\real-estate
 npm install
