@@ -2,47 +2,63 @@
 setlocal
 pushd "%~dp0" || goto :bad_folder
 
-where node.exe >nul 2>&1 || goto :no_node
-where npm.cmd >nul 2>&1 || goto :incompatible_node
-node -e "const [major, minor] = process.versions.node.split('.').map(Number); process.exitCode = major > 22 || (major === 22 && minor >= 15) ? 0 : 1;" || goto :incompatible_node
+rem Developer/portable setup. Regular users should install the Setup file instead (see README).
+set "PY="
+call :find_python
+if not defined PY goto :no_python
 
-call npm.cmd ci || goto :failed
+if exist ".venv\Scripts\python.exe" (
+    echo Existing .venv was kept.
+) else (
+    echo Creating virtual environment .venv ...
+    %PY% -m venv .venv || goto :failed
+)
+
+echo Installing packages. This can take a few minutes...
+".venv\Scripts\python.exe" -m pip install --upgrade pip || goto :failed
+".venv\Scripts\python.exe" -m pip install -e . || goto :failed
 
 if not exist ".env" (
     copy /-y ".env.example" ".env" >nul || goto :failed
-    echo Set ADMIN_INITIAL_PASSWORD in Notepad. Save .env before starting the app.
-    start "" notepad.exe ".env" || goto :failed
+    echo Created .env from .env.example.
 ) else (
     echo Existing .env was kept.
 )
 
-echo Dependencies installed. After saving .env, open the run batch file.
+echo.
+echo Setup finished. Open the run batch file to start the app.
+echo The first administrator account is created in the browser on the first run.
 popd
 pause
 exit /b 0
 
-:no_node
+:find_python
+py -3 -c "import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>&1
+if not errorlevel 1 set "PY=py -3" & goto :eof
+python -c "import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>&1
+if not errorlevel 1 set "PY=python"
+goto :eof
+
+:no_python
+echo Python 3.11 or newer was not found.
 where winget.exe >nul 2>&1 || goto :no_winget
-choice /c YN /m "Node.js was not found. Install Node.js 24 LTS with WinGet"
-if not "%errorlevel%"=="1" goto :manual_node
-winget install --id OpenJS.NodeJS.24 --exact --source winget --interactive || goto :winget_failed
-echo Node.js is installed. Close this window and reopen this setup batch file to finish.
+choice /c YN /m "Install Python 3.13 with WinGet"
+if not "%errorlevel%"=="1" goto :manual_python
+winget install --id Python.Python.3.13 --exact --source winget --interactive || goto :winget_failed
+echo Python is installed. Close this window and reopen this setup batch file to finish.
 popd
 pause
 exit /b 0
 
 :no_winget
 echo WinGet was not found.
-goto :manual_node
+goto :manual_python
 
 :winget_failed
-echo WinGet could not install Node.js.
-goto :manual_node
+echo WinGet could not install Python.
 
-:incompatible_node
-echo This app requires Node.js 22.15 or newer with npm.
-:manual_node
-echo Install or update to Node.js 24 LTS from https://nodejs.org/ and try again.
+:manual_python
+echo Install Python 3.13 from https://www.python.org/downloads/ (check "Add python.exe to PATH") and try again.
 goto :failed
 
 :failed

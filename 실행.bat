@@ -2,14 +2,12 @@
 setlocal
 pushd "%~dp0" || goto :bad_folder
 
-where node.exe >nul 2>&1 || goto :not_ready
-where npm.cmd >nul 2>&1 || goto :not_ready
-if not exist ".env" goto :not_ready
-if not exist "node_modules\.bin\concurrently.cmd" goto :not_ready
+if not exist ".venv\Scripts\python.exe" goto :not_ready
+".venv\Scripts\python.exe" -c "import realestate, nicegui, uvicorn" >nul 2>&1 || goto :not_ready
 
-echo Once the server is ready, open http://127.0.0.1:5273 in your browser.
-echo Keep this window open while using the app. Press Ctrl+C to stop.
-call npm.cmd run dev || goto :failed
+echo Starting the app. The browser opens by itself.
+echo Keep this window open while using the app. Press Ctrl+C or close this window to stop.
+".venv\Scripts\python.exe" -m realestate %* || goto :failed
 popd
 exit /b 0
 

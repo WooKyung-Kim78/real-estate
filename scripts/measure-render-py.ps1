@@ -1,5 +1,5 @@
 param([string]$Project = 'samples/project-with-compare.json', [string]$Out = 'out/measure-py.mp4', [string]$MediaDir = '')
-# 파이썬 렌더 하나를 실행하면서 프로세스 트리(python·FFmpeg)의 메모리 합계 최대값, 걸린 시간, 사용한 CPU 시간(초)을 잰다. (measure-render.ps1 과 같은 출력 형식)
+# 파이썬 렌더 하나를 실행하면서 프로세스 트리(python·FFmpeg)의 메모리 합계 최대값, 걸린 시간, 사용한 CPU 시간(초)을 잰다.
 # 서버 사양을 정할 때 쓴다. 벽시계 시간은 다른 프로그램이 CPU 를 쓰면 흔들리므로 CPU 시간(cpu=)을 같이 본다.
 # 사용법: powershell -File scripts/measure-render-py.ps1 -Project samples/project-with-compare.json -Out out/x.mp4
 # (렌더 옵션 환경 변수 RENDER_PRESET · RENDER_FRAME_CONCURRENCY · RENDER_ENCODE_THREADS 는 그대로 이어받는다)
