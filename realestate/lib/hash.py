@@ -21,7 +21,7 @@ def sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def js_number(x: int | float) -> str:
+def js_number(x: float) -> str:
     if isinstance(x, int):
         return str(x)
     if math.isnan(x) or math.isinf(x):

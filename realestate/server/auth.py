@@ -64,7 +64,13 @@ def _ms(d: datetime) -> int:
 
 
 def _to_session(u: sqlite3.Row) -> SessionUser:
-    return SessionUser(id=u["id"], username=u["username"], displayName=u["display_name"], role=u["role"], mustChangePassword=bool(u["must_change_password"]))
+    return SessionUser(
+        id=u["id"],
+        username=u["username"],
+        displayName=u["display_name"],
+        role=u["role"],
+        mustChangePassword=bool(u["must_change_password"]),
+    )
 
 
 def _utcnow() -> datetime:
@@ -101,7 +107,11 @@ class AuthService:
         return int(self._db.execute("SELECT COUNT(*) AS n FROM users").fetchone()["n"])
 
     def _enabled_admin_count(self, exclude_id: str | None = None) -> int:
-        return int(self._db.execute("SELECT COUNT(*) AS n FROM users WHERE role='admin' AND disabled=0 AND id != ?", (exclude_id or "",)).fetchone()["n"])
+        return int(
+            self._db.execute(
+                "SELECT COUNT(*) AS n FROM users WHERE role='admin' AND disabled=0 AND id != ?", (exclude_id or "",)
+            ).fetchone()["n"]
+        )
 
     def create_user(self, username: str, display_name: str, password: str, role: Role, must_change_password: bool = False) -> SessionUser:
         name = js_trim(username).lower()
@@ -177,7 +187,9 @@ class AuthService:
             if problem:
                 raise AuthError("WEAK_PASSWORD", problem)
         if display_name is not None:
-            self._db.execute("UPDATE users SET display_name = ? WHERE id = ?", (js_slice(js_trim(display_name), 0, 40) or target["username"], id))
+            self._db.execute(
+                "UPDATE users SET display_name = ? WHERE id = ?", (js_slice(js_trim(display_name), 0, 40) or target["username"], id)
+            )
         if role is not None:
             self._db.execute("UPDATE users SET role = ? WHERE id = ?", (role, id))
         if disabled is not None:
@@ -208,7 +220,10 @@ class AuthService:
         username = js_trim(env.get("ADMIN_USERNAME") or "admin").lower()
         password = env.get("ADMIN_INITIAL_PASSWORD") or ""
         if not password:
-            return BootstrapResult(False, "사용자가 없습니다. 환경 변수 ADMIN_INITIAL_PASSWORD(와 선택적으로 ADMIN_USERNAME)를 설정하고 서버를 다시 시작하면 첫 관리자가 만들어집니다.")
+            return BootstrapResult(
+                False,
+                "사용자가 없습니다. 환경 변수 ADMIN_INITIAL_PASSWORD(와 선택적으로 ADMIN_USERNAME)를 설정하고 서버를 다시 시작하면 첫 관리자가 만들어집니다.",
+            )
         problem = password_problem(password)
         if problem:
             return BootstrapResult(False, f"ADMIN_INITIAL_PASSWORD 가 정책에 맞지 않습니다: {problem}")
@@ -224,7 +239,9 @@ class AuthService:
         for key, _ in self._limiter_keys(ip, username):
             f = self._failures.get(key)
             if f and f.locked_until > t:
-                raise AuthError("RATE_LIMITED", "로그인 시도가 너무 많습니다. 잠시 후 다시 시도하세요", 429, -(-(f.locked_until - t) // 1000))
+                raise AuthError(
+                    "RATE_LIMITED", "로그인 시도가 너무 많습니다. 잠시 후 다시 시도하세요", 429, -(-(f.locked_until - t) // 1000)
+                )
 
     def _record_failure(self, ip: str, username: str) -> None:
         t = _ms(self._now())

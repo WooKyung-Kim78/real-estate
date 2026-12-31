@@ -65,7 +65,9 @@ def load_app_secret(data_dir: str | Path, env: Mapping[str, str | None]) -> str:
     from_env = (env.get("APP_SECRET") or "").strip()
     if from_env:
         if len(from_env) < 32:
-            raise SecretConfigError("APP_SECRET 은 32자 이상이어야 합니다 (예: PowerShell  [Convert]::ToBase64String((1..48 | % { Get-Random -Max 256 }))  )")
+            raise SecretConfigError(
+                "APP_SECRET 은 32자 이상이어야 합니다 (예: PowerShell  [Convert]::ToBase64String((1..48 | % { Get-Random -Max 256 }))  )"
+            )
         return from_env
     if env.get("NODE_ENV") == "production":
         raise SecretConfigError("운영 환경에서는 APP_SECRET 환경 변수가 필요합니다 (API 키 암호화용, 32자 이상)")

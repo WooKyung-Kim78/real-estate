@@ -25,7 +25,9 @@ KEYLEN = 64
 
 
 def _scrypt(password: str, salt: bytes, keylen: int, n: int, r: int, p: int, maxmem: int) -> bytes:
-    return hashlib.scrypt(unicodedata.normalize("NFKC", password).encode("utf-8", errors="replace"), salt=salt, n=n, r=r, p=p, maxmem=maxmem, dklen=keylen)
+    return hashlib.scrypt(
+        unicodedata.normalize("NFKC", password).encode("utf-8", errors="replace"), salt=salt, n=n, r=r, p=p, maxmem=maxmem, dklen=keylen
+    )
 
 
 def hash_password(password: str, params: ScryptParams = PARAMS) -> str:

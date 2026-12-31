@@ -50,7 +50,12 @@ class HttpConfig:
         origin = (env.get("APP_ORIGIN") or "").strip() or None
         if prod and not origin:
             raise ValueError("운영 환경에서는 APP_ORIGIN(사이트 공개 주소, 예: https://example.com)이 필요합니다")
-        return cls(production=prod, app_origin=origin, trust_proxy=env.get("TRUST_PROXY") == "1", cookie_secure=(env.get("COOKIE_SECURE") != "0") if prod else False)
+        return cls(
+            production=prod,
+            app_origin=origin,
+            trust_proxy=env.get("TRUST_PROXY") == "1",
+            cookie_secure=(env.get("COOKIE_SECURE") != "0") if prod else False,
+        )
 
 
 class HttpError(Exception):
@@ -133,11 +138,29 @@ def parse_cookies(header: str | None) -> dict[str, str]:
 
 def session_cookie(token: str, expires: datetime, cfg: HttpConfig) -> str:
     exp = format_datetime(expires.astimezone(UTC), usegmt=True)
-    return "; ".join([f"{SESSION_COOKIE}={quote(token, safe=_URI_SAFE)}", "Path=/", "HttpOnly", "SameSite=Lax", f"Expires={exp}", *(["Secure"] if cfg.cookie_secure else [])])
+    return "; ".join(
+        [
+            f"{SESSION_COOKIE}={quote(token, safe=_URI_SAFE)}",
+            "Path=/",
+            "HttpOnly",
+            "SameSite=Lax",
+            f"Expires={exp}",
+            *(["Secure"] if cfg.cookie_secure else []),
+        ]
+    )
 
 
 def clear_cookie(cfg: HttpConfig) -> str:
-    return "; ".join([f"{SESSION_COOKIE}=", "Path=/", "HttpOnly", "SameSite=Lax", "Expires=Thu, 01 Jan 1970 00:00:00 GMT", *(["Secure"] if cfg.cookie_secure else [])])
+    return "; ".join(
+        [
+            f"{SESSION_COOKIE}=",
+            "Path=/",
+            "HttpOnly",
+            "SameSite=Lax",
+            "Expires=Thu, 01 Jan 1970 00:00:00 GMT",
+            *(["Secure"] if cfg.cookie_secure else []),
+        ]
+    )
 
 
 # ---------- 주소·출처 검사 ----------
@@ -263,7 +286,10 @@ class HttpGuardMiddleware:
             if message["type"] == "http.response.start":
                 started = True
                 present = {k.lower() for k, _ in message["headers"]}
-                message["headers"] = [*message["headers"], *((k.encode("latin-1"), v.encode("latin-1")) for k, v in sec.items() if k.encode("latin-1") not in present)]
+                message["headers"] = [
+                    *message["headers"],
+                    *((k.encode("latin-1"), v.encode("latin-1")) for k, v in sec.items() if k.encode("latin-1") not in present),
+                ]
             await send_(message)
 
         try:
