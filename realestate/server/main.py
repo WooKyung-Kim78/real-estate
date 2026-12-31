@@ -11,12 +11,17 @@ from __future__ import annotations
 import importlib
 import os
 import sys
-from collections.abc import MutableMapping
+from collections.abc import Callable, MutableMapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from fastapi import FastAPI
 
 from realestate.paths import ROOT, data_dir
+
+if TYPE_CHECKING:
+    from realestate.server.context import AppContext
 
 
 def load_dotenv(path: str | Path = ".env", environ: MutableMapping[str, str] | None = None) -> bool:
@@ -63,30 +68,54 @@ def mount_ui(app: FastAPI) -> bool:
     return True
 
 
-def run() -> None:
-    """서버를 시작한다 (python -m realestate). 종료는 Ctrl+C."""
-    import uvicorn
+@dataclass
+class BuiltApp:
+    app: FastAPI
+    host: str
+    port: int
+    mounted: bool
 
+    @property
+    def ctx(self) -> AppContext:
+        return self.app.state.ctx  # type: ignore[no-any-return]
+
+
+def build_app(dotenv_paths: Sequence[Path] | None = None, log: Callable[[str], None] | None = None) -> BuiltApp:
+    """환경 변수(.env 포함)로 서비스 묶음과 화면을 만든다. dotenv_paths 가 없으면 ./.env, 프로젝트 루트의 .env 를 차례로 찾는다."""
     from realestate.server.app import create_app
     from realestate.server.context import AppConfig
 
-    for candidate in (Path.cwd() / ".env", ROOT / ".env"):
+    for candidate in (Path.cwd() / ".env", ROOT / ".env") if dotenv_paths is None else dotenv_paths:
         if load_dotenv(candidate):
             break
     port = int(os.environ.get("PORT") or 8787)
     host = os.environ.get("HOST") or "127.0.0.1"
     dd = Path(os.environ["DATA_DIR"]).resolve() if os.environ.get("DATA_DIR") else data_dir()
     os.environ["REALESTATE_DATA_DIR"] = str(dd)  # paths.* 와 서버가 같은 폴더를 보게 한다
-    cfg = AppConfig(data_dir=dd, root=ROOT, env=dict(os.environ), system_proxy=True)
+    cfg = AppConfig(data_dir=dd, root=ROOT, env=dict(os.environ), system_proxy=True, log=log)
     app = create_app(cfg)
-    ctx = app.state.ctx
     # ↓ NiceGUI 화면 연결 지점: realestate/ui/__init__.py 에 mount_ui(app) 를 정의하면 여기서 불러 붙인다
-    mounted = mount_ui(app)
-    print(f"서버: http://{host}:{port} ({'운영' if ctx.production else '개발'}{', 화면 포함' if mounted else ', API 만'})", flush=True)
+    return BuiltApp(app, host, port, mount_ui(app))
+
+
+def run() -> None:
+    """서버를 시작한다 (개발용 `python -m realestate.server.main`; 설치판·`python -m realestate` 는 realestate.launcher 를 쓴다). 종료는 Ctrl+C."""
+    import uvicorn
+
+    built = build_app()
+    ctx = built.ctx
+    print(
+        f"서버: http://{built.host}:{built.port} ({'운영' if ctx.production else '개발'}{', 화면 포함' if built.mounted else ', API 만'})",
+        flush=True,
+    )
     try:
-        uvicorn.run(app, host=host, port=port, log_level="warning")
+        uvicorn.run(built.app, host=built.host, port=built.port, log_level="warning")
     except KeyboardInterrupt:
         print("종료합니다", flush=True)
     finally:
         ctx.close()
     sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    run()

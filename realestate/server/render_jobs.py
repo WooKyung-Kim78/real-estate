@@ -22,6 +22,7 @@ from typing import Any
 
 from realestate.lib.export_guard import ExportBlockedError, ExportMode, plan_render
 from realestate.lib.schema import Project
+from realestate.paths import RUN_MODULE_FLAG, is_frozen
 from realestate.server.http import HttpError
 from realestate.server.projects import UserFiles
 
@@ -52,10 +53,10 @@ RenderCommand = Callable[[RenderArgs], list[str]]
 
 
 def default_render_command(a: RenderArgs) -> list[str]:
+    # 묶은 실행 파일(PyInstaller)에는 `python -m` 이 없으므로 숨은 인자로 같은 모듈을 실행한다 (realestate.__main__)
+    entry = [sys.executable, RUN_MODULE_FLAG, "realestate.cli.render"] if is_frozen() else [sys.executable, "-m", "realestate.cli.render"]
     return [
-        sys.executable,
-        "-m",
-        "realestate.cli.render",
+        *entry,
         "--project",
         a.projectFile,
         "--mode",
@@ -67,7 +68,40 @@ def default_render_command(a: RenderArgs) -> list[str]:
     ]
 
 
+_CHILDREN: set[subprocess.Popen[bytes]] = set()
+_CHILDREN_LOCK = threading.Lock()
+_STOPPING = threading.Event()
+
+
+def terminate_render_processes(*, stop_new: bool = False) -> int:
+    """실행 중인 렌더 하위 프로세스(와 그 FFmpeg)를 모두 끝낸다 (프로그램 종료·업데이트 때). 끝낸 개수를 돌려준다.
+    stop_new 이면 이후 시작하려는 렌더도 바로 실패시킨다 (프로그램이 끝나는 중일 때만 쓴다)."""
+    if stop_new:
+        _STOPPING.set()
+    with _CHILDREN_LOCK:
+        children = list(_CHILDREN)
+    for child in children:
+        if child.poll() is not None:
+            continue
+        try:
+            if sys.platform == "win32":
+                subprocess.run(
+                    ["taskkill", "/PID", str(child.pid), "/T", "/F"],
+                    capture_output=True,
+                    timeout=10,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    check=False,
+                )
+            else:
+                child.kill()
+        except (OSError, subprocess.SubprocessError):
+            child.kill()
+    return len(children)
+
+
 def _run_blocking(cmd: list[str], a: RenderArgs, cwd: str | None) -> RenderResult:
+    if _STOPPING.is_set():
+        return RenderResult(False, None, "프로그램이 종료되는 중이라 렌더를 시작하지 않았습니다")
     try:
         child = subprocess.Popen(
             cmd,
@@ -79,6 +113,18 @@ def _run_blocking(cmd: list[str], a: RenderArgs, cwd: str | None) -> RenderResul
         )
     except OSError as e:
         return RenderResult(False, None, str(e))
+    with _CHILDREN_LOCK:
+        _CHILDREN.add(child)
+    if _STOPPING.is_set():
+        terminate_render_processes()
+    try:
+        return _collect(child, a)
+    finally:
+        with _CHILDREN_LOCK:
+            _CHILDREN.discard(child)
+
+
+def _collect(child: subprocess.Popen[bytes], a: RenderArgs) -> RenderResult:
     tail: list[str] = []
 
     def drain_stderr() -> None:

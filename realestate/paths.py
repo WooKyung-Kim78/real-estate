@@ -16,6 +16,22 @@ from pathlib import Path
 PACKAGE_DIR = Path(__file__).resolve().parent
 # PyInstaller 로 묶었을 때는 압축이 풀린 임시 폴더(sys._MEIPASS)가 기준이다
 ROOT = Path(getattr(sys, "_MEIPASS", PACKAGE_DIR.parent)).resolve()
+# 묶은 실행 파일이 이 첫 인자로 받으면 `python -m 모듈 인자…` 처럼 realestate.cli.* 모듈을 실행한다 (렌더 하위 프로세스용)
+RUN_MODULE_FLAG = "--run-module"
+
+
+def is_frozen() -> bool:
+    return bool(getattr(sys, "frozen", False))
+
+
+def is_installed() -> bool:
+    """설치판(묶은 실행 파일 또는 REALESTATE_INSTALLED=1)이면 사용자 데이터를 %APPDATA%\\real-estate 에 둔다."""
+    return is_frozen() or os.environ.get("REALESTATE_INSTALLED") == "1"
+
+
+def default_user_data_dir() -> Path:
+    base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+    return Path(base) / "real-estate"
 
 
 def asset_dir() -> Path:
@@ -23,7 +39,7 @@ def asset_dir() -> Path:
 
 
 def data_dir() -> Path:
-    return Path(os.environ.get("REALESTATE_DATA_DIR") or ROOT / "data").resolve()
+    return Path(os.environ.get("REALESTATE_DATA_DIR") or (default_user_data_dir() if is_installed() else ROOT / "data")).resolve()
 
 
 def local_media_dir() -> Path:

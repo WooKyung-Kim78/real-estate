@@ -20,6 +20,7 @@ from realestate.lib.app_types import SessionUser
 from realestate.ui import theme
 from realestate.ui.components import badge, button, change_password_form, dialog_frame
 from realestate.ui.session import get_ctx, page_request, session_token
+from realestate.ui.update_ui import update_banner
 
 SERVICE_NAME = "부동산 매물 쇼츠 제작기"
 ROLE_LABEL = {"admin": "관리자", "user": "일반 사용자"}
@@ -118,6 +119,7 @@ def page_frame(
                             ui.label(c)
                     else:
                         ui.label(c).classes("truncate " + ("font-medium" if last else theme.MUTED))
+        update_banner(user)
         _user_menu(user)
 
     with ui.column().classes("mx-auto w-full flex-1 gap-5 p-4 md:p-6 " + ("max-w-screen-2xl" if wide else "max-w-6xl")) as main:

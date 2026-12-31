@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "real-estate-shorts"
-version = "2.0.0"
+dynamic = ["version"]
 description = "한국 부동산 매물 유튜브 쇼츠 제작기 (개인 PC 설치형, Python)"
 requires-python = ">=3.11"
 dependencies = [
@@ -25,9 +25,14 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-asyncio>=0.23", "ruff>=0.5"]
+# 설치 파일 만들기 (packaging/build.ps1)
+build = ["pyinstaller>=6.10"]
 
 [project.scripts]
 real-estate = "realestate.__main__:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "realestate.version.__version__" }
 
 [tool.setuptools.packages.find]
 include = ["realestate*"]

@@ -208,11 +208,13 @@ def create_app(cfg: AppConfig) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         purge = asyncio.create_task(ctx.purge_expired_sessions_loop())
+        update_check = asyncio.create_task(ctx.updates.run_background())  # 주소가 없으면 바로 끝난다. 시작을 막지 않는다
         try:
             yield
         finally:
             purge.cancel()
-            await asyncio.gather(purge, return_exceptions=True)
+            update_check.cancel()
+            await asyncio.gather(purge, update_check, return_exceptions=True)
             await ctx.aclose()
 
     app = FastAPI(title="real-estate", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)

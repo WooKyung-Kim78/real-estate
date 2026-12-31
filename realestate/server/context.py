@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
+from realestate.launcher import request_shutdown
 from realestate.lib.app_types import SessionUser
 from realestate.lib.media import USER_MEDIA_FILE_RE, is_user_media, user_media_file
 from realestate.lib.schema import Project
@@ -33,6 +34,9 @@ from realestate.server.projects import PROJECT_ID_RE, ProjectRepo, ProjectStore,
 from realestate.server.render_jobs import RenderCommand, RenderJobs, RenderRunner, subprocess_runner
 from realestate.server.vault import KeyVault, load_app_secret
 from realestate.server.youtube import YoutubeService, read_youtube_config
+from realestate.updater import Fetch as UpdateFetch
+from realestate.updater import UpdateService
+from realestate.version import DEFAULT_UPDATE_URL, UPDATE_PUBLIC_KEY, __version__
 
 _SAMPLE_MEDIA_RE = re.compile(r"^sample-media/[\w.-]+\.(?:png|jpe?g)\Z", re.IGNORECASE | re.ASCII)
 
@@ -68,6 +72,10 @@ class AppConfig:
     # 시험용 고정 시계
     now: Callable[[], datetime] | None = None
     log: Callable[[str], None] | None = None
+    # 업데이트 확인·내려받기 네트워크(시험에서 가짜 피드로 바꾼다)와 설치 프로그램 실행(시험에서 실제 실행을 막는다)
+    update_fetch: UpdateFetch | None = None
+    update_launch: Callable[[Path], None] | None = None
+    update_allow_local_http: bool = False
     # YouTube 연결 콜백이 브라우저를 돌려보낼 설정 화면 주소 ('?youtube=connected' 등이 뒤에 붙는다)
     youtube_return_path: str = "/#/settings"
 
@@ -135,6 +143,18 @@ class AppContext:
         runner = cfg.run_render or subprocess_runner(cfg.root, cfg.render_command)
         self.jobs = RenderJobs(runner, self.files, self.tmp_dir, self.youtube.record_render, render_concurrency, self.now)
         self.ai_limiter = Semaphore(cfg.ai_max_concurrent or 4)
+        # 업데이트 주소가 없으면(기본) 기능이 꺼진다. 설치 프로그램을 띄운 뒤에는 런처가 등록한 종료 함수로 이 프로그램을 끝낸다.
+        self.updates = UpdateService(
+            current_version=__version__,
+            url=(cfg.env.get("UPDATE_URL") or DEFAULT_UPDATE_URL).strip(),
+            data_dir=self.data_dir,
+            fetch=cfg.update_fetch,
+            public_key=UPDATE_PUBLIC_KEY,
+            now=cfg.now,
+            launch=cfg.update_launch,
+            shutdown=request_shutdown,
+            allow_local_http=cfg.update_allow_local_http,
+        )
 
     @classmethod
     def create(cls, cfg: AppConfig) -> AppContext:

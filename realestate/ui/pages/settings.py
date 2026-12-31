@@ -37,6 +37,7 @@ from realestate.ui.components import (
 )
 from realestate.ui.layout import ROLE_LABEL, page_frame
 from realestate.ui.session import error_message, get_ctx, require_user, revalidate, toast
+from realestate.ui.update_ui import update_card
 
 NETWORK_LABEL = {"direct": "직접 연결", "proxy": "고정 프록시 (AI_PROXY_URL)", "pac": "PAC 프록시 (AI_PAC_URL)"}
 NETWORK_EXTRA = (
@@ -624,6 +625,8 @@ def settings_page(request: Request, youtube: str | None = None, reason: str | No
                     ui.label("비밀번호 변경").classes("text-sm font-semibold")
                     with ui.column().classes("w-full max-w-sm"):
                         change_password_form(lambda _u: None)
+
+            update_card(user)
 
 
 __all__ = ["error_help", "settings_page"]
