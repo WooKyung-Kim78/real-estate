@@ -19,6 +19,8 @@ dependencies = [
   "imageio-ffmpeg>=0.5",
   "cryptography>=42",
   "python-multipart>=0.0.9",
+  "pypac>=0.16",
+  "truststore>=0.9",
 ]
 
 [project.optional-dependencies]
