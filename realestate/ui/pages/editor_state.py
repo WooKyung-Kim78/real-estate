@@ -16,7 +16,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from realestate.lib.app_types import SessionUser, WorkflowStatus
+from realestate.lib.app_types import LocalUser, WorkflowStatus
 from realestate.lib.approval import invalidate_approval_if_changed
 from realestate.lib.issues import split_issues
 from realestate.lib.schema import Project, parse_project
@@ -58,7 +58,7 @@ def friendly_validation_error(e: ValidationError) -> str:
 
 class EditorState:
     def __init__(
-        self, ctx: AppContext, user: SessionUser, project_id: str, project: Project, workflow_status: WorkflowStatus, notify: Notify
+        self, ctx: AppContext, user: LocalUser, project_id: str, project: Project, workflow_status: WorkflowStatus, notify: Notify
     ) -> None:
         self.ctx = ctx
         self.user = user

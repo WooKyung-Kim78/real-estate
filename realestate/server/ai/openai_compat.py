@@ -1,6 +1,6 @@
-"""OpenAI 호환 Chat Completions 게이트웨이 공급자 (사내/사설 게이트웨이 등). **관리자 전용**이다.
+"""OpenAI 호환 Chat Completions 게이트웨이 공급자 (사내/사설 게이트웨이 등).
 
-주소·표시 이름·JSON 모드는 관리자가 설정 화면에서 입력해 DB 에 저장하고, 키는 다른 공급자와 같이 암호화 보관소에 저장한다.
+주소·표시 이름·JSON 모드는 사용자가 설정 화면에서 입력해 DB 에 저장하고, 키는 다른 공급자와 같이 암호화 보관소에 저장한다.
 요청 본문에는 처리된 사진 1장과 사용자가 확인한 공간 라벨만 넣고 도구는 쓰지 않는다. 응답은 항상 pydantic 으로 다시 검증한다.
 """
 
@@ -52,9 +52,9 @@ def _fail(message: str) -> CompatValidation:
 
 
 def validate_compat_input(raw: dict[str, Any], *, allow_loopback_http: bool = False) -> CompatValidation:
-    """관리자 입력 검증. https 만 허용하며(개발에서만 루프백 http 허용), 주소에 인증정보·쿼리·해시가 있으면 거부한다.
+    """입력 검증. https 만 허용하며(allow_loopback_http 이면 루프백 http 도 허용), 주소에 인증정보·쿼리·해시가 있으면 거부한다.
 
-    서버가 이 주소로 요청을 보내므로(SSRF 위험) 관리자만 설정할 수 있고, 운영에서는 https 외 주소와 내부망 루프백을 받지 않는다.
+    이 PC 의 서버가 이 주소로 요청을 보내므로(SSRF 위험) 설정 변경 요청은 CSRF 검사를 통과한 같은 출처의 요청만 받는다(server/http.py).
     """
     v = raw.get("baseUrl")
     base_url = js_trim(v) if isinstance(v, str) else ""

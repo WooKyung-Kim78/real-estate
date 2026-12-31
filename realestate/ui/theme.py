@@ -57,7 +57,7 @@ def _responsive_display_css() -> str:
 
 
 def apply_theme() -> None:
-    """화면마다 한 번 호출한다 (page_frame 과 로그인 화면이 알아서 부른다)."""
+    """화면마다 한 번 호출한다 (page_frame 이 알아서 부른다)."""
     ui.colors(
         primary=PRIMARY, secondary="#eff2f5", accent="#ecf0f8", positive="#007e46", negative="#de2024", info=PRIMARY, warning="#b07100"
     )

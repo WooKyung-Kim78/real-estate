@@ -16,14 +16,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from realestate.server.context import AppConfig, AppContext
-from realestate.server.password import ScryptParams
 
 ROOT = Path(__file__).resolve().parent.parent
 MAIN_FILE = Path(__file__).resolve().parent / "_ui_main.py"
-FAST = ScryptParams(N=1024, r=8, p=1, maxmem=64 * 1024 * 1024)
-ADMIN_PW = "Admin-pass-1234"
-NEW_ADMIN_PW = "Admin-new-pass-1"
-USER_PW = "User-pass-12345"
 
 
 @dataclass
@@ -35,12 +30,11 @@ class UiEnv:
 CURRENT: UiEnv | None = None
 
 
-def start(*, with_admin: bool = True, **cfg: object) -> UiEnv:
-    """임시 data 폴더에 서비스 묶음을 만든다. with_admin=False 이면 사용자가 없는 첫 실행 상태."""
+def start(**cfg: object) -> UiEnv:
+    """임시 data 폴더에 서비스 묶음을 만든다 (로그인이 없으므로 사용자 준비가 필요 없다)."""
     global CURRENT
     d = Path(tempfile.mkdtemp(prefix="ui-test-"))
-    env = {"ADMIN_USERNAME": "admin", "ADMIN_INITIAL_PASSWORD": ADMIN_PW} if with_admin else {}
-    config = AppConfig(data_dir=d, root=ROOT, env=env, hash_params=FAST, secret="k" * 40, log=lambda _m: None, **cfg)  # type: ignore[arg-type]
+    config = AppConfig(data_dir=d, root=ROOT, env={}, secret="k" * 40, log=lambda _m: None, **cfg)  # type: ignore[arg-type]
     CURRENT = UiEnv(d, AppContext.create(config))
     return CURRENT
 

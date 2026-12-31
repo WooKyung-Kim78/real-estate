@@ -376,8 +376,6 @@ def test_local_test_endpoint_loopback_only() -> None:
     assert local_test_endpoint({key: "http://localhost:8799/x"})
     assert local_test_endpoint({key: "https://evil.example.com/v1/responses"}) is None
     assert local_test_endpoint({key: "http://127.0.0.1.evil.com/x"}) is None
-    assert local_test_endpoint({key: "http://127.0.0.1:8799/v1/responses", "NODE_ENV": "production"}) is None
-    assert local_test_endpoint({key: "http://127.0.0.1:8799/v1/responses", "REALESTATE_ENV": "production"}) is None
     assert local_test_endpoint({}) is None
 
 

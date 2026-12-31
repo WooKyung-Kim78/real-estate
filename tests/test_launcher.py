@@ -203,6 +203,60 @@ def test_stop_new_blocks_later_renders(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------- 실제 실행
+def _http(port: int, method: str, path: str, headers: dict[str, str] | None = None) -> tuple[int, dict[str, str], bytes]:
+    import urllib.error
+    import urllib.request
+
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a: Any, **k: Any) -> None:
+            return None
+
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
+    req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", method=method, headers=headers or {}, data=b"{}" if method == "POST" else None)
+    try:
+        with opener.open(req, timeout=10) as r:
+            return r.status, {k.lower(): v for k, v in r.headers.items()}, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, {k.lower(): v for k, v in e.headers.items()}, e.read()
+
+
+def _check_open_without_login_and_cross_origin_blocked(port: int) -> None:
+    status, headers, _ = _http(port, "GET", "/")
+    assert status == 303 and headers["location"] == "/listings"
+    status, headers, body = _http(port, "GET", "/listings")
+    assert status == 200 and "set-cookie" not in headers and "로그인" not in body.decode("utf-8")
+    assert _http(port, "GET", "/api/projects")[0] == 200  # 쿠키 없이 같은 출처 로컬 요청
+    same = {"x-requested-with": "fetch", "origin": f"http://127.0.0.1:{port}"}
+    assert _http(port, "POST", "/api/projects", same)[0] == 201
+    evil = {"x-requested-with": "fetch", "origin": "http://evil.example"}
+    assert _http(port, "POST", "/api/projects", evil)[0] == 403
+    assert _http(port, "GET", "/api/projects", {"host": "evil.example"})[0] == 403
+    assert _http(port, "GET", "/login")[0] == 404
+
+
+def test_bind_host_is_loopback_unless_explicitly_overridden() -> None:
+    assert launcher.bind_host({}) == "127.0.0.1"
+    assert launcher.bind_host({"HOST": "  "}) == "127.0.0.1"
+    for ok in ("127.0.0.1", "localhost", "::1"):
+        assert launcher.bind_host({"HOST": ok}) == ok
+    for bad in ("0.0.0.0", "::", "192.168.0.5", "my-pc.local"):
+        with pytest.raises(ValueError, match="로그인이 없어"):
+            launcher.bind_host({"HOST": bad})
+        assert launcher.bind_host({"HOST": bad, "ALLOW_NON_LOOPBACK_HOST": "1"}) == bad
+    with pytest.raises(ValueError):
+        launcher.bind_host({"HOST": "0.0.0.0", "ALLOW_NON_LOOPBACK_HOST": "0"})
+
+
+def test_launch_refuses_non_loopback_host_without_override(tmp_path: Path) -> None:
+    env = {**os.environ, "APPDATA": str(tmp_path), "REALESTATE_INSTALLED": "1", "HOST": "0.0.0.0", "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
+    for k in ("REALESTATE_DATA_DIR", "DATA_DIR", "ALLOW_NON_LOOPBACK_HOST"):
+        env.pop(k, None)
+    r = subprocess.run(
+        [sys.executable, "-m", "realestate", "--no-browser"], cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8", timeout=60, check=False
+    )
+    assert r.returncode == 1 and "설정 오류" in r.stderr and "HOST=0.0.0.0" in r.stderr
+
+
 def test_real_launch_second_instance_and_graceful_stop(tmp_path: Path) -> None:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -216,7 +270,7 @@ def test_real_launch_second_instance_and_graceful_stop(tmp_path: Path) -> None:
         "PYTHONIOENCODING": "utf-8",
         "PYTHONUTF8": "1",
     }
-    for k in ("REALESTATE_DATA_DIR", "DATA_DIR", "APP_SECRET", "ADMIN_USERNAME", "ADMIN_INITIAL_PASSWORD", "UPDATE_URL"):
+    for k in ("REALESTATE_DATA_DIR", "DATA_DIR", "APP_SECRET", "HOST", "ALLOW_NON_LOOPBACK_HOST", "UPDATE_URL"):
         env.pop(k, None)
     flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     first = subprocess.Popen(
@@ -234,6 +288,7 @@ def test_real_launch_second_instance_and_graceful_stop(tmp_path: Path) -> None:
         data = appdata / "real-estate"
         assert (data / "app.db").is_file() and (data / ".dev-app-secret").is_file()
         assert json.loads((data / "instance.json").read_text(encoding="utf-8"))["port"] == port
+        _check_open_without_login_and_cross_origin_blocked(port)
         second = subprocess.run(
             [sys.executable, "-m", "realestate", "--no-browser"],
             cwd=ROOT,

@@ -1,7 +1,7 @@
-"""매물 저장소와 사용자별 파일 폴더.
+"""매물 저장소와 소유자별 파일 폴더. 소유자(user_id/owner_id)는 항상 고정된 로컬 사용자 ID('local')다.
 
-- ProjectRepo : SQLite projects 표 (모든 조회·수정이 owner_id 조건을 가지므로 다른 사용자의 매물은 존재하지 않는 것처럼 보인다)
-- UserFiles   : data_dir()/users/<사용자ID>/media (업로드 사진·음성 클립), /out (렌더 결과 MP4)
+- ProjectRepo : SQLite projects 표 (모든 조회·수정이 owner_id 조건을 가진다)
+- UserFiles   : data_dir()/users/<소유자ID>/media (업로드 사진·음성 클립), /out (렌더 결과 MP4)
 - ProjectStore: 위 둘과 샘플·AI 메모 정리 결과를 묶은 상위 서비스. 오류는 HttpError(상태, 코드, 한글 메시지)로 던진다.
 
 모두 프레임워크 비종속이라 FastAPI 라우트와 NiceGUI 화면이 직접 호출할 수 있다.
@@ -13,7 +13,6 @@ import hashlib
 import json
 import re
 import secrets
-import shutil
 import struct
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -229,7 +228,7 @@ class UserFiles:
         self.quota_bytes = quota_bytes
 
     def user_dir(self, user_id: str) -> Path:
-        # 사용자 ID 는 서버가 만든 값이지만, 경로 조각으로 쓰기 전에 폴더 밖을 가리키지 않는지 확인한다
+        # 소유자 ID 는 고정 상수지만, 경로 조각으로 쓰기 전에 폴더 밖을 가리키지 않는지 확인한다
         if user_id in ("", ".", "..") or Path(user_id).name != user_id:
             raise ValueError("올바르지 않은 사용자 ID")
         return self.data_dir / "users" / user_id
@@ -293,9 +292,6 @@ class UserFiles:
         for n in names:
             if USER_MEDIA_FILE_RE.match(n):
                 (self.media_dir(user_id) / n).unlink(missing_ok=True)
-
-    def delete_user(self, user_id: str) -> None:
-        shutil.rmtree(self.user_dir(user_id), ignore_errors=True)
 
 
 # ---------- 상위 서비스 ----------

@@ -22,21 +22,21 @@ from realestate.server.ai.openai_compat import CompatConfig, OpenAiCompatiblePro
 class ProviderRegistry:
     def __init__(self) -> None:
         self._providers: dict[str, VisionCaptionProvider] = {}
-        self._admin_only: set[str] = set()
+        self._custom: set[str] = set()
         # 공급자 호출이 지나가는 네트워크 경로 (설정 화면 표시용)
         self.network_mode: NetworkMode = "direct"
 
-    def register(self, p: VisionCaptionProvider, *, admin_only: bool = False) -> ProviderRegistry:
+    def register(self, p: VisionCaptionProvider, *, custom: bool = False) -> ProviderRegistry:
         self._providers[p.id] = p
-        if admin_only:
-            self._admin_only.add(p.id)
+        if custom:
+            self._custom.add(p.id)
         return self
 
     def get(self, id: str) -> VisionCaptionProvider | None:
         return self._providers.get(id)
 
-    def is_admin_only(self, id: str) -> bool:
-        return id in self._admin_only
+    def is_custom(self, id: str) -> bool:
+        return id in self._custom
 
     def selectable(self) -> list[VisionCaptionProvider]:
         """선택 가능한 공급자 목록 (미구현 공급자는 포함되지 않는다)"""
@@ -53,10 +53,10 @@ class ProviderRegistry:
 def local_test_endpoint(env: Mapping[str, str | None]) -> str | None:
     """개발·시험 전용: OPENAI_RESPONSES_URL_LOCAL_TEST 에 루프백(127.0.0.1/localhost) 주소를 주면 실제 OpenAI 대신 로컬 모의 서버로 보낸다.
 
-    루프백이 아닌 주소와 운영 환경(NODE_ENV·REALESTATE_ENV 가 production)에서는 무시한다 (API 키가 임의의 외부 주소로 나가지 않게 한다).
+    루프백이 아닌 주소는 무시한다 (API 키가 임의의 외부 주소로 나가지 않게 한다).
     """
     raw = env.get("OPENAI_RESPONSES_URL_LOCAL_TEST")
-    if not raw or "production" in (env.get("NODE_ENV"), env.get("REALESTATE_ENV")):
+    if not raw:
         return None
     try:
         u = urlsplit(raw)
@@ -93,7 +93,7 @@ def build_registry(
     network: AiNetwork | None = None,
     compat: CompatConfig | None = None,
 ) -> ProviderRegistry:
-    """요청한 사용자에 맞는 공급자 목록을 만든다. 일반 사용자는 OpenAI·Gemini·Claude 만, 관리자는 설정된 OpenAI 호환 API 도 쓸 수 있다.
+    """공급자 목록을 만든다. OpenAI·Gemini·Claude 에 더해, 설정된 OpenAI 호환 API 가 있으면 그것도 포함한다.
 
     env 를 생략하면 프로세스 환경 변수와 공용 네트워크 계층을 쓰며, 이때만 Windows 시스템 프록시(인터넷 옵션)도 따른다.
     """
@@ -107,6 +107,6 @@ def build_registry(
         .register(ClaudeProvider(net.fetch))
     )
     if compat:
-        registry.register(OpenAiCompatibleProvider(compat, net.fetch), admin_only=True)
+        registry.register(OpenAiCompatibleProvider(compat, net.fetch), custom=True)
     registry.network_mode = net.mode
     return registry

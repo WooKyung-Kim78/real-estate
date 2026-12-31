@@ -110,7 +110,7 @@ class AiService:
         (self.d.log or _default_log)(msg, fields)
 
     def public_settings(self) -> dict[str, Any]:
-        """PublicAiSettings (키 원문은 어디에도 없다). compat 는 관리자에게만 호출 측에서 덧붙인다."""
+        """PublicAiSettings (키 원문은 어디에도 없다). compat 는 호출 측(AppContext.public_ai)이 덧붙인다."""
         s = self.d.store.load()
         p = self.d.registry.get(s.provider)
         return {
@@ -125,7 +125,7 @@ class AiService:
                     "destination": x.destination(),
                     "dataNotice": x.dataNotice,
                     "keyConfigured": x.is_key_configured(self.d.env),
-                    "adminOnly": self.d.registry.is_admin_only(x.id),
+                    "custom": self.d.registry.is_custom(x.id),
                 }
                 for x in self.d.registry.selectable()
             ],

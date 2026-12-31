@@ -1,8 +1,8 @@
-"""사용자별 AI API 키 보관소. 키는 서버에서만 복호화되며 어떤 응답·로그에도 원문이 나가지 않는다.
+"""AI API 키 보관소. 키는 서버에서만 복호화되며 어떤 응답·로그에도 원문이 나가지 않는다.
 
-AES-256-GCM, 키마다 새 IV, AAD = "사용자ID:공급자" 라서 다른 사용자/공급자의 행으로 옮겨 붙여도 복호화되지 않는다.
-암호문 형식('v1.iv.tag.ct', 각각 base64)과 키 유도(HKDF-SHA256)는 TypeScript 판과 같아 기존 보관 값을 그대로 읽는다.
-마스터 시크릿(APP_SECRET)이 유출되면 보관된 키도 복호화될 수 있으므로 DB 파일과 시크릿을 따로 관리한다.
+AES-256-GCM, 키마다 새 IV, AAD = "소유자ID:공급자" (소유자는 고정 로컬 사용자 'local') 라서 다른 공급자의 행으로 옮겨 붙여도 복호화되지 않는다.
+암호문 형식은 'v1.iv.tag.ct'(각각 base64), 키 유도는 HKDF-SHA256 이다.
+마스터 시크릿(APP_SECRET 또는 .dev-app-secret)이 유출되면 보관된 키도 복호화될 수 있으므로 DB 파일과 시크릿을 따로 관리한다.
 """
 
 from __future__ import annotations
@@ -58,9 +58,9 @@ def decrypt_secret(enc: str, secret: str, aad: str) -> str | None:
 
 
 def load_app_secret(data_dir: str | Path, env: Mapping[str, str | None]) -> str:
-    """마스터 시크릿을 정한다. 운영(NODE_ENV=production)에서는 APP_SECRET(32자 이상)이 필수다.
+    """마스터 시크릿을 정한다. 환경 변수 APP_SECRET(32자 이상)이 있으면 그것을 쓰고, 없으면 data_dir/.dev-app-secret 을 한 번 만들어 재사용한다(Git 제외).
 
-    개발에서는 없으면 data_dir/.dev-app-secret 을 한 번 만들어 재사용한다(Git 제외).
+    이 파일(또는 APP_SECRET)이 곧 API 키·YouTube 연결 정보의 암호화 키다. 잃어버리면 저장된 값을 읽을 수 없다.
     """
     from_env = (env.get("APP_SECRET") or "").strip()
     if from_env:
@@ -69,8 +69,6 @@ def load_app_secret(data_dir: str | Path, env: Mapping[str, str | None]) -> str:
                 "APP_SECRET 은 32자 이상이어야 합니다 (예: PowerShell  [Convert]::ToBase64String((1..48 | % { Get-Random -Max 256 }))  )"
             )
         return from_env
-    if env.get("NODE_ENV") == "production":
-        raise SecretConfigError("운영 환경에서는 APP_SECRET 환경 변수가 필요합니다 (API 키 암호화용, 32자 이상)")
     file = Path(data_dir) / ".dev-app-secret"
     try:
         s = file.read_text(encoding="utf-8").strip()

@@ -59,16 +59,16 @@ async def run(p: OpenAiCompatibleProvider) -> dict[str, str]:
         return {"code": e.code, "message": str(e)}
 
 
-# ---------- 관리자 전용 설정 ----------
+# ---------- 사용자가 직접 등록하는 공급자 ----------
 
 
-def test_admin_only_registration() -> None:
+def test_custom_registration() -> None:
     assert [p.id for p in build_registry(env={}).selectable()] == ["openai", "gemini", "anthropic"]
-    admin = build_registry(env={}, compat=cfg())
-    assert [p.id for p in admin.selectable()] == ["openai", "gemini", "anthropic", "openai-compatible"]
-    assert admin.is_admin_only("openai-compatible") is True
-    assert admin.is_admin_only("openai") is False
-    p = admin.get("openai-compatible")
+    reg = build_registry(env={}, compat=cfg())
+    assert [p.id for p in reg.selectable()] == ["openai", "gemini", "anthropic", "openai-compatible"]
+    assert reg.is_custom("openai-compatible") is True
+    assert reg.is_custom("openai") is False
+    p = reg.get("openai-compatible")
     assert p is not None
     assert (p.label, p.defaultModel, p.keyEnvName) == ("사내 게이트웨이", "gpt-5.1", "OPENAI_COMPAT_API_KEY")
     assert p.destination() == "gateway.example.com"
@@ -116,7 +116,7 @@ def test_public_settings_expose_destination_and_no_keys() -> None:
     svc = _service(registry, {**ENV, "OPENAI_API_KEY": "sk-other-secret"})
     pub = svc.public_settings()
     compat = next(p for p in pub["providers"] if p["id"] == "openai-compatible")
-    assert (compat["destination"], compat["adminOnly"], compat["keyConfigured"]) == ("gateway.example.com", True, True)
+    assert (compat["destination"], compat["custom"], compat["keyConfigured"]) == ("gateway.example.com", True, True)
     assert "gateway.example.com" in compat["dataNotice"]
     assert KEY not in json.dumps(pub)
     assert "sk-other-secret" not in json.dumps(pub)
@@ -241,7 +241,7 @@ async def test_service_integration_uses_compat_endpoint() -> None:
         urls.append(url)
         return chat(json.dumps(GOOD))
 
-    registry = ProviderRegistry().register(OpenAiCompatibleProvider(cfg(), fetch), admin_only=True)
+    registry = ProviderRegistry().register(OpenAiCompatibleProvider(cfg(), fetch), custom=True)
     store = MemorySettingsStore(
         AiSettings(
             **{

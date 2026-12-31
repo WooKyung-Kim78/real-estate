@@ -11,8 +11,8 @@ import json
 from typing import Any
 
 from nicegui import background_tasks, ui
-from starlette.requests import Request
 
+from realestate.lib.app_types import LOCAL_USER
 from realestate.lib.issues import split_issues
 from realestate.lib.schema import Project, parse_project
 from realestate.server.http import HttpError
@@ -24,7 +24,7 @@ from realestate.ui.pages.editor_listing import build_listing_tab
 from realestate.ui.pages.editor_photos import build_photos_tab
 from realestate.ui.pages.editor_preview import build_preview_tab
 from realestate.ui.pages.editor_state import EditorState
-from realestate.ui.session import error_message, get_ctx, notify, require_user, toast
+from realestate.ui.session import error_message, get_ctx, notify, toast
 
 TABS = (
     ("listing", "매물·사무소"),
@@ -49,12 +49,10 @@ _LEAVE_JS = "window.onbeforeunload = (e) => { e.preventDefault(); e.returnValue 
 
 
 @ui.page("/projects/{project_id}")
-async def editor_page(request: Request, project_id: str) -> None:
-    user = require_user(request)
-    if user is None:
-        return
+async def editor_page(project_id: str) -> None:
+    user = LOCAL_USER
     ctx = get_ctx()
-    with page_frame("매물 편집", user, back="/listings", wide=True):
+    with page_frame("매물 편집", back="/listings", wide=True):
         try:
             rec = ctx.store.require(user.id, project_id)
         except HttpError as e:

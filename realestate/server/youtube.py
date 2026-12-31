@@ -1,4 +1,4 @@
-"""YouTube 게시(사용자별 OAuth). 원칙:
+"""YouTube 게시(OAuth). 원칙:
 
 - 승인된 매물의 "현재 승인 버전과 같은 게시용 렌더"만 올린다 (렌더 기록의 버전 해시 = 현재 해시).
 - 항상 비공개(private)로 올린다. 공개 전환은 사용자가 YouTube Studio 에서 직접 한다.
@@ -65,14 +65,12 @@ class YoutubeError(Exception):
         self.blockers = blockers
 
 
-def read_youtube_config(env: Mapping[str, str | None], app_origin: str | None, dev_redirect: str) -> YoutubeConfig | None:
+def read_youtube_config(env: Mapping[str, str | None], default_redirect: str) -> YoutubeConfig | None:
     client_id = (env.get("GOOGLE_CLIENT_ID") or "").strip()
     client_secret = (env.get("GOOGLE_CLIENT_SECRET") or "").strip()
     if not client_id or not client_secret:
         return None
-    redirect = (env.get("GOOGLE_REDIRECT_URI") or "").strip() or (
-        f"{app_origin.rstrip('/')}/api/youtube/callback" if app_origin else dev_redirect
-    )
+    redirect = (env.get("GOOGLE_REDIRECT_URI") or "").strip() or default_redirect
     return YoutubeConfig(client_id, client_secret, redirect)
 
 
@@ -153,7 +151,7 @@ class YoutubeService:
         secret: str,
         fetch: FetchLike,
         config: YoutubeConfig | None,
-        dev_redirect: str,
+        default_redirect: str,
         log: Callable[[str], None] | None = None,
         now: Callable[[], datetime] | None = None,
     ) -> None:
@@ -161,7 +159,7 @@ class YoutubeService:
         self._secret = secret
         self._fetch = fetch
         self._config = config
-        self._dev_redirect = dev_redirect
+        self._default_redirect = default_redirect
         self._log = log or (lambda _m: None)
         self._now = now or (lambda: datetime.now(UTC))
         self._pending_states: dict[str, dict[str, Any]] = {}
@@ -196,7 +194,7 @@ class YoutubeService:
         if a:
             out["channel"] = {"id": a["channel_id"], "title": a["channel_title"]}
             out["connectedAt"] = a["connected_at"]
-        out["redirectUri"] = self._config.redirectUri if self._config else self._dev_redirect
+        out["redirectUri"] = self._config.redirectUri if self._config else self._default_redirect
         out["scopeNote"] = SCOPE_NOTE
         return out
 
@@ -205,7 +203,7 @@ class YoutubeService:
         if cfg is None:
             raise YoutubeError(
                 "NOT_CONFIGURED",
-                "서버에 Google OAuth 클라이언트가 설정되지 않았습니다 (관리자: GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET)",
+                "Google OAuth 클라이언트가 설정되지 않았습니다 (.env 의 GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET)",
                 409,
             )
         now = self._ms()
@@ -415,7 +413,10 @@ class YoutubeService:
             blockers.append({"code": code, "message": message})
 
         if not status["configured"]:
-            add("NOT_CONFIGURED", "서버에 Google OAuth 클라이언트가 설정되지 않았습니다. 관리자에게 문의하세요")
+            add(
+                "NOT_CONFIGURED",
+                "Google OAuth 클라이언트가 설정되지 않았습니다. .env 에 GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET 을 적고 프로그램을 다시 시작하세요",
+            )
         elif not status["connected"]:
             add("NOT_CONNECTED", "YouTube 채널이 연결되지 않았습니다. 설정에서 채널을 연결하세요")
         if ctx.deleted:

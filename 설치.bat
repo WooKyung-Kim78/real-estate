@@ -27,7 +27,6 @@ if not exist ".env" (
 
 echo.
 echo Setup finished. Open the run batch file to start the app.
-echo The first administrator account is created in the browser on the first run.
 popd
 pause
 exit /b 0

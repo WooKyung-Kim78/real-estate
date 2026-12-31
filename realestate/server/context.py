@@ -1,7 +1,8 @@
 """서버의 서비스 묶음(AppContext). FastAPI 라우트(server/app.py)와 NiceGUI 화면이 같은 서비스 객체를 공유한다.
 
-AppContext.create(AppConfig(...)) 가 TypeScript 판 createApp 의 서비스 조립 부분이다 (DB 열기, 비밀 키, 첫 관리자, 서비스 연결).
-프레임워크 비종속이라 화면에서 직접 호출해도 된다. 로그인한 사용자(SessionUser)별로 AI 서비스를 만드는 ai_for / public_ai 도 여기 있다.
+AppContext.create(AppConfig(...)) 가 서비스 조립 부분이다 (DB 열기, 비밀 키, 서비스 연결).
+프레임워크 비종속이라 화면에서 직접 호출해도 된다. 로그인이 없으므로 사용자는 항상 고정된 로컬 사용자(LOCAL_USER)이며,
+그 사용자의 AI 서비스를 만드는 ai_for / public_ai 도 여기 있다.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from realestate.launcher import request_shutdown
-from realestate.lib.app_types import SessionUser
+from realestate.lib.app_types import LocalUser
 from realestate.lib.media import USER_MEDIA_FILE_RE, is_user_media, user_media_file
 from realestate.lib.schema import Project
 from realestate.paths import ROOT, asset_dir
@@ -25,11 +26,9 @@ from realestate.server.ai.openai_compat import CompatConfig
 from realestate.server.ai.registry import ProviderRegistry, build_registry
 from realestate.server.ai.service import AiService, AiServiceDeps, Semaphore
 from realestate.server.ai.settings import DbSettingsStore, read_stored_compat
-from realestate.server.auth import AuthOptions, AuthService
 from realestate.server.db import Db, open_db
 from realestate.server.http import HttpConfig
 from realestate.server.narration import NarrationService, PowerShellRunner
-from realestate.server.password import ScryptParams
 from realestate.server.projects import PROJECT_ID_RE, ProjectRepo, ProjectStore, UserFiles
 from realestate.server.render_jobs import RenderCommand, RenderJobs, RenderRunner, subprocess_runner
 from realestate.server.vault import KeyVault, load_app_secret
@@ -40,8 +39,8 @@ from realestate.version import DEFAULT_UPDATE_URL, UPDATE_PUBLIC_KEY, __version_
 
 _SAMPLE_MEDIA_RE = re.compile(r"^sample-media/[\w.-]+\.(?:png|jpe?g)\Z", re.IGNORECASE | re.ASCII)
 
-# 사용자에 맞는 공급자 목록을 만든다: (관리자 여부, 저장된 OpenAI 호환 API 구성) -> ProviderRegistry (시험에서 모의 공급자를 끼울 때 교체)
-AiRegistryFactory = Callable[[bool, CompatConfig | None], ProviderRegistry]
+# 공급자 목록을 만든다: (저장된 OpenAI 호환 API 구성) -> ProviderRegistry (시험에서 모의 공급자를 끼울 때 교체)
+AiRegistryFactory = Callable[[CompatConfig | None], ProviderRegistry]
 
 
 @dataclass
@@ -50,8 +49,6 @@ class AppConfig:
     root: Path = ROOT
     env: Mapping[str, str | None] = field(default_factory=lambda: dict(os.environ))
     secret: str | None = None
-    hash_params: ScryptParams | None = None
-    production: bool | None = None
     ai_registry: AiRegistryFactory | None = None
     # 렌더 실행기를 통째로 바꾼다 (시험용 가짜 렌더). 없으면 render_command(기본: python -m realestate.cli.render)를 별도 프로세스로 실행한다.
     run_render: RenderRunner | None = None
@@ -85,7 +82,6 @@ class AiContext:
     service: AiService
     registry: ProviderRegistry
     store: DbSettingsStore
-    is_admin: bool
 
 
 class AppContext:
@@ -93,20 +89,16 @@ class AppContext:
         self,
         cfg: AppConfig,
         *,
-        production: bool,
         http_config: HttpConfig,
         secret: str,
         db: Db,
-        auth: AuthService,
         log: Callable[[str], None],
     ) -> None:
         self.cfg = cfg
         self.env = cfg.env
-        self.production = production
         self.http_config = http_config
         self.secret = secret
         self.db = db
-        self.auth = auth
         self.log = log
         self.now = cfg.now or (lambda: datetime.now(UTC))
         self.data_dir = Path(cfg.data_dir)
@@ -124,14 +116,13 @@ class AppContext:
         self.files = UserFiles(self.data_dir, quota)
         self.store = ProjectStore(self.repo, self.files, self.samples_dir, self.now)
         port = cfg.env.get("PORT") or "8787"
-        app_origin = (cfg.env.get("APP_ORIGIN") or "").strip() or None
-        self.dev_redirect = f"http://127.0.0.1:{port}/api/youtube/callback"
+        self.default_redirect = f"http://127.0.0.1:{port}/api/youtube/callback"
         self.youtube = YoutubeService(
             db,
             secret,
             cfg.youtube_fetch or self.net.fetch,
-            read_youtube_config(cfg.env, app_origin, self.dev_redirect),
-            self.dev_redirect,
+            read_youtube_config(cfg.env, self.default_redirect),
+            self.default_redirect,
             log,
             self.now,
         )
@@ -159,38 +150,29 @@ class AppContext:
     @classmethod
     def create(cls, cfg: AppConfig) -> AppContext:
         env = cfg.env
-        production = cfg.production if cfg.production is not None else "production" in (env.get("NODE_ENV"), env.get("REALESTATE_ENV"))
         # 설정 오류는 DB 를 열기 전에 드러낸다 (실패한 시작이 파일을 붙잡지 않게)
-        http_config = HttpConfig.from_env(env, production)
+        http_config = HttpConfig.from_env(env)
         log = cfg.log or (lambda m: print(m, flush=True))
         data_dir = Path(cfg.data_dir)
         data_dir.mkdir(parents=True, exist_ok=True)
         secret = cfg.secret or load_app_secret(data_dir, env)
         db = open_db(data_dir / "app.db")
         try:
-            auth = AuthService(db, AuthOptions(now=cfg.now, hash_params=cfg.hash_params))
-            ctx = cls(cfg, production=production, http_config=http_config, secret=secret, db=db, auth=auth, log=log)
+            ctx = cls(cfg, http_config=http_config, secret=secret, db=db, log=log)
             (data_dir / "tmp").mkdir(parents=True, exist_ok=True)
-            boot = auth.ensure_bootstrap_admin(env)
-            if boot.created:
-                log("[auth] 첫 관리자 계정을 만들었습니다. 로그인 후 비밀번호를 바꿔야 합니다.")
-            elif boot.reason:
-                log(f"[auth] {boot.reason}")
         except BaseException:
             db.close()
             raise
         return ctx
 
-    # ---------- AI: 요청한 사용자 기준으로 구성 ----------
-    def _registry(self, is_admin: bool, compat: CompatConfig | None) -> ProviderRegistry:
+    # ---------- AI: 로컬 사용자 기준으로 구성 ----------
+    def _registry(self, compat: CompatConfig | None) -> ProviderRegistry:
         if self.cfg.ai_registry:
-            return self.cfg.ai_registry(is_admin, compat)
+            return self.cfg.ai_registry(compat)
         return build_registry(env=self.env, network=self.net, compat=compat)
 
-    def ai_for(self, user: SessionUser) -> AiContext:
-        is_admin = user.role == "admin"
-        compat = read_stored_compat(self.db, user.id) if is_admin else None
-        registry = self._registry(is_admin, compat)
+    def ai_for(self, user: LocalUser) -> AiContext:
+        registry = self._registry(read_stored_compat(self.db, user.id))
         store = DbSettingsStore(self.db, user.id, registry)
         creds: dict[str, str | None] = {}
         for p in registry.selectable():
@@ -217,15 +199,14 @@ class AppContext:
                 log=lambda m, f: self.log(f"[ai] {m} " + _json({**f, "user": user.id})),
             )
         )
-        return AiContext(service, registry, store, is_admin)
+        return AiContext(service, registry, store)
 
-    def public_ai(self, user: SessionUser) -> dict[str, object]:
-        """PublicAiSettings (관리자에게만 compat 가 들어간다)"""
+    def public_ai(self, user: LocalUser) -> dict[str, object]:
+        """PublicAiSettings (OpenAI 호환 API 설정 compat 포함, 키 제외)"""
         ctx = self.ai_for(user)
         s: dict[str, object] = dict(ctx.service.public_settings())
-        if ctx.is_admin:
-            c = read_stored_compat(self.db, user.id)
-            s["compat"] = c.to_dict() if c else None
+        c = read_stored_compat(self.db, user.id)
+        s["compat"] = c.to_dict() if c else None
         return s
 
     async def read_photo_file(self, user_id: str, src: str) -> bytes | None:
@@ -243,14 +224,6 @@ class AppContext:
         return await asyncio.to_thread(f.read_bytes) if f else None
 
     # ---------- 수명 ----------
-    async def purge_expired_sessions_loop(self, interval_sec: float = 3600) -> None:
-        while True:
-            await asyncio.sleep(interval_sec)
-            try:
-                await asyncio.to_thread(self.auth.purge_expired_sessions)
-            except Exception as e:  # noqa: BLE001 - 정리 실패가 서버를 멈추지 않게 한다
-                self.log(f"[auth] 만료 세션 정리 실패 {type(e).__name__}")
-
     async def aclose(self) -> None:
         await self.net.aclose()
 

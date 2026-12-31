@@ -3,6 +3,7 @@
 - 사용자 데이터 폴더: 묶은 실행 파일(sys.frozen) 또는 REALESTATE_INSTALLED=1 이면 %APPDATA%\\real-estate (그 폴더의 .env 를 읽는다),
   개발 중에는 ./data 와 ./.env.
 - 127.0.0.1 의 빈 포트(기본 8787, 사용 중이면 다음 빈 포트)에서 서버를 시작하고, /api/health 가 답하면 기본 브라우저를 연다(--no-browser 로 끈다).
+  로그인이 없으므로 루프백이 아닌 HOST 는 ALLOW_NON_LOOPBACK_HOST=1 이 없으면 거부한다(bind_host).
 - 한 PC(사용자 폴더)에서 하나만 실행한다: 데이터 폴더의 app.lock 을 잠그고 instance.json 에 포트를 적는다.
   이미 실행 중이면 새로 시작하지 않고 실행 중인 주소로 브라우저만 연다.
 - Ctrl+C·콘솔 창 닫기에는 실행 중인 렌더를 멈추고 차분히 종료한다.
@@ -23,7 +24,7 @@ import time
 import traceback
 import urllib.request
 import webbrowser
-from collections.abc import Callable, Iterator, MutableMapping
+from collections.abc import Callable, Iterator, Mapping, MutableMapping
 from pathlib import Path
 from typing import IO, Any
 
@@ -35,6 +36,7 @@ DEFAULT_PORT = 8787
 PORT_SCAN = 50
 LOCK_FILE = "app.lock"
 INFO_FILE = "instance.json"
+LOOPBACK_BIND_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 SHUTDOWN_DELAY = 1.5
 _shutdown_hook: Callable[[], None] | None = None
@@ -255,9 +257,20 @@ def _start_browser_thread(port: int) -> None:
 
 
 def _console_log(message: str) -> None:
-    """서버 로그. 사용자가 없을 때의 운영자용 안내([auth] 사용자가 없습니다…)는 설치판 사용자에게 혼란을 주므로 숨긴다(첫 설정은 브라우저에서 한다)."""
-    if not message.startswith("[auth] 사용자가 없습니다"):
-        print(message, flush=True)
+    print(message, flush=True)
+
+
+def bind_host(env: Mapping[str, str | None] | None = None) -> str:
+    """서버가 바인딩할 주소. 기본은 127.0.0.1(이 PC 에서만 접속). 로그인이 없으므로 루프백이 아닌 HOST 는
+    ALLOW_NON_LOOPBACK_HOST=1 을 함께 줄 때만 받아들인다(같은 네트워크의 누구나 모든 기능을 쓰게 되므로 권하지 않는다)."""
+    e = os.environ if env is None else env
+    host = (e.get("HOST") or "").strip() or "127.0.0.1"
+    if host.lower() in LOOPBACK_BIND_HOSTS or e.get("ALLOW_NON_LOOPBACK_HOST") == "1":
+        return host
+    raise ValueError(
+        f"HOST={host} 는 이 PC 밖에서도 접속할 수 있는 주소입니다. 이 앱에는 로그인이 없어 접속하는 누구나 모든 매물과 설정(저장된 API 키의 사용 포함)을 "
+        "쓸 수 있으므로 시작하지 않습니다. HOST 를 지우거나 127.0.0.1 로 하세요. 위험을 알고도 열려면 ALLOW_NON_LOOPBACK_HOST=1 을 함께 설정합니다."
+    )
 
 
 def serve(no_browser: bool, port_arg: int | None, data_dir: Path, lock: InstanceLock) -> int:
@@ -272,7 +285,11 @@ def serve(no_browser: bool, port_arg: int | None, data_dir: Path, lock: Instance
             yield  # 종료 신호는 아래에서 직접 처리한다
 
     start = port_arg or int(os.environ.get("PORT") or DEFAULT_PORT)
-    host = os.environ.get("HOST") or "127.0.0.1"
+    try:
+        host = bind_host()
+    except ValueError as e:
+        print(f"설정 오류: {e}", file=sys.stderr)
+        return 1
     try:
         port = find_free_port(start, host)
     except OSError as e:
@@ -319,8 +336,6 @@ def serve(no_browser: bool, port_arg: int | None, data_dir: Path, lock: Instance
     print(f"\n{APP_TITLE} {__version__}")
     print(f"  주소: {url}")
     print(f"  데이터 폴더: {data_dir}")
-    if ctx.auth.user_count() == 0:
-        print("  처음 실행입니다. 브라우저에서 ‘처음 설정’ 화면에 관리자 아이디와 비밀번호를 만드세요.")
     if ctx.updates.enabled:
         print(f"  업데이트 확인: {ctx.updates.url}")
     print("  이 창을 닫거나 Ctrl+C 를 누르면 프로그램이 종료됩니다 (렌더 중이면 중단됩니다).\n", flush=True)

@@ -2,23 +2,21 @@
 
 from __future__ import annotations
 
-import re
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .jsutil import js_len
-
-Role = Literal["admin", "user"]
+LOCAL_USER_ID = "local"
 
 
-class SessionUser(BaseModel):
+class LocalUser(BaseModel):
+    """이 PC 의 유일한 사용자(관리자). 로그인은 없고, 저장 폴더·DB 행·암호화 키 보관의 소유자 ID 로만 쓴다."""
+
     id: str
-    username: str
     displayName: str
-    role: Role
-    # 관리자가 발급한 임시 비밀번호이면 True: 로그인 직후 비밀번호를 바꿔야 다른 기능을 쓸 수 있다
-    mustChangePassword: bool
+
+
+LOCAL_USER = LocalUser(id=LOCAL_USER_ID, displayName="관리자")
 
 
 WorkflowStatus = Literal["saved", "in_progress", "completed", "deleted"]
@@ -48,18 +46,6 @@ class ProjectSummary(BaseModel):
 ProjectCounts = dict[str, int]
 
 
-class AdminUser(BaseModel):
-    id: str
-    username: str
-    displayName: str
-    role: Role
-    disabled: bool
-    createdAt: str
-    lastLoginAt: str | None = None
-    # 삭제 상태가 아닌 매물 수 (내용은 관리자도 볼 수 없다)
-    projectCount: int
-
-
 class ConnectionState(BaseModel):
     status: Literal["untested", "ok", "failed"]
     testedAt: str | None = None
@@ -78,8 +64,8 @@ class PublicProvider(BaseModel):
     dataNotice: str
     # 이 사용자가 이 공급자의 키를 저장했는지 (키 원문은 어디에도 없다)
     keyConfigured: bool
-    # 관리자만 선택·설정할 수 있는 공급자(OpenAI 호환 API)
-    adminOnly: bool
+    # 사용자가 직접 등록한 공급자(OpenAI 호환 API)
+    custom: bool
 
 
 class CompatSettings(BaseModel):
@@ -101,7 +87,7 @@ class PublicAiSettings(BaseModel):
     # 서버가 공급자를 호출하는 경로: direct | proxy | pac
     network: Literal["direct", "proxy", "pac"]
     connection: ConnectionState
-    # 관리자에게만 내려간다: OpenAI 호환 API 설정 (키 제외)
+    # 설정한 OpenAI 호환 API (키 제외)
     compat: CompatSettings | None = None
 
 
@@ -231,18 +217,3 @@ class NarrationInfo(BaseModel):
 class NarrationResult(BaseModel):
     narration: NarrationInfo
     scenes: int
-
-
-PASSWORD_MIN_LENGTH = 10
-USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{2,31}\Z")
-
-
-def password_problem(pw: str) -> str | None:
-    n = js_len(pw)
-    if n < PASSWORD_MIN_LENGTH:
-        return f"비밀번호는 {PASSWORD_MIN_LENGTH}자 이상이어야 합니다"
-    if n > 128:
-        return "비밀번호는 128자 이하여야 합니다"
-    if not re.search(r"[A-Za-z]", pw) or not re.search(r"[0-9]", pw):
-        return "비밀번호에는 영문과 숫자가 모두 포함되어야 합니다"
-    return None

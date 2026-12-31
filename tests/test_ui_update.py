@@ -17,8 +17,7 @@ from realestate import launcher
 from realestate.server import context as context_module
 from realestate.updater import client_fetch
 from tests import _ui_env
-from tests._ui_env import MAIN_FILE, USER_PW
-from tests.test_ui_shell import login, login_as_admin, make_user
+from tests._ui_env import MAIN_FILE
 
 PAYLOAD = b"MZ-fake-installer-" * 4000
 FEED_URL = "https://updates.example.test/version.json"
@@ -89,7 +88,6 @@ async def wait_for(cond: Callable[[], Any], seconds: float = 5.0) -> None:
 async def test_hidden_when_no_update_url(user: User, env: _ui_env.UiEnv) -> None:
     env.ctx.updates.url = ""
     env.ctx.updates.enabled = False
-    await login_as_admin(user, env)
     await user.open("/settings")
     await user.should_see("프로그램 정보 / 업데이트")
     await user.should_see("현재 버전")
@@ -100,7 +98,6 @@ async def test_hidden_when_no_update_url(user: User, env: _ui_env.UiEnv) -> None
 
 async def test_up_to_date_shows_status_and_check_button(user: User, env: _ui_env.UiEnv, feed: Feed) -> None:
     feed.version = "2.0.0"
-    await login_as_admin(user, env)
     await user.open("/settings")
     await user.should_see(FEED_URL)
     await user.should_see("아직 확인하지 않았습니다")
@@ -112,7 +109,6 @@ async def test_up_to_date_shows_status_and_check_button(user: User, env: _ui_env
 
 
 async def test_check_now_finds_update_and_banner_appears(user: User, env: _ui_env.UiEnv) -> None:
-    await login_as_admin(user, env)
     await user.open("/settings")
     await user.should_not_see(marker="update-banner")
     user.find(marker="update-check").click()
@@ -125,7 +121,6 @@ async def test_check_now_finds_update_and_banner_appears(user: User, env: _ui_en
 
 async def test_check_failure_is_reported_not_raised(user: User, env: _ui_env.UiEnv, feed: Feed) -> None:
     feed.down = True
-    await login_as_admin(user, env)
     await user.open("/settings")
     user.find(marker="update-check").click()
     await wait_for(lambda: env.ctx.updates.last_error)
@@ -142,7 +137,6 @@ async def test_banner_update_flow_downloads_confirms_and_launches(
     launcher.set_shutdown_hook(stopped.set)
     try:
         await env.ctx.updates.check()  # 시작할 때의 백그라운드 확인
-        await login_as_admin(user, env)
         await user.open("/listings")
         await user.should_see("새 버전 2.1.0 이 있습니다")
         await user.should_see(marker="update-banner")
@@ -160,7 +154,6 @@ async def test_banner_update_flow_downloads_confirms_and_launches(
 
 async def test_cancel_confirmation_does_not_install(user: User, env: _ui_env.UiEnv, launched: list[Path]) -> None:
     await env.ctx.updates.check()
-    await login_as_admin(user, env)
     await user.open("/settings")
     user.find(marker="update-install").click()
     await user.should_see("업데이트를 설치할까요?")
@@ -172,7 +165,6 @@ async def test_cancel_confirmation_does_not_install(user: User, env: _ui_env.UiE
 async def test_tampered_download_is_rejected_before_confirmation(user: User, env: _ui_env.UiEnv, feed: Feed, launched: list[Path]) -> None:
     feed.payload = b"x" * len(PAYLOAD)  # 서버가 정보와 다른 파일을 내려준다
     await env.ctx.updates.check()
-    await login_as_admin(user, env)
     await user.open("/settings")
     user.find(marker="update-install").click()
     await wait_for(lambda: user.notify.contains("SHA-256"))
@@ -180,12 +172,11 @@ async def test_tampered_download_is_rejected_before_confirmation(user: User, env
     assert launched == [] and not list((env.dir / "updates").glob("*"))
 
 
-async def test_regular_user_sees_notice_but_cannot_install(user: User, env: _ui_env.UiEnv) -> None:
+async def test_update_notice_and_install_button_need_no_login_or_admin_role(user: User, env: _ui_env.UiEnv) -> None:
     await env.ctx.updates.check()
-    make_user(env)
-    await login(user, "bob", USER_PW)
     await user.open("/settings")
     await user.should_see(marker="update-banner")
-    await user.should_see("관리자에게 업데이트를 요청하세요")
-    await user.should_not_see(marker="update-banner-install")
-    await user.should_not_see(marker="update-install")
+    await user.should_see(marker="update-banner-install")
+    await user.should_see(marker="update-install")
+    await user.should_not_see("관리자에게 업데이트를 요청하세요")
+    await user.should_not_see("관리자만")

@@ -10,7 +10,7 @@ from nicegui import ui
 
 from realestate.lib.ai.intake import INTAKE_TEXT_MAX
 from realestate.lib.ai.types import CaptionError
-from realestate.lib.app_types import SessionUser
+from realestate.lib.app_types import LocalUser
 from realestate.ui import theme
 from realestate.ui.components import alert, badge, button, set_busy
 from realestate.ui.pages._widgets import link
@@ -20,7 +20,7 @@ PLACEHOLDER = "엠베시애비뉴빌 동빙고동1-70 302호\n전용 68평 / 방
 BASIS = {"explicit": ("메모 그대로", "muted"), "converted": ("환산", "info"), "inferred": ("AI 추정", "warning")}
 
 
-def create_new_listing_dialog(user: SessionUser, on_created: Callable[[str], None]) -> Callable[[], None]:
+def create_new_listing_dialog(user: LocalUser, on_created: Callable[[str], None]) -> Callable[[], None]:
     """대화상자를 만들고 여는 함수를 돌려준다. 만들어지면 on_created(매물 ID) 를 부른다."""
     ctx = get_ctx()
     st: dict[str, Any] = {

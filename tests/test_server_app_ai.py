@@ -59,15 +59,14 @@ net = FakeNet()
 net.reply = lambda body: replies.intake if body["text"]["format"]["name"] == "listing_intake" else json.dumps(CAPTION, ensure_ascii=False)
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def h() -> Iterator[Harness]:
     with Harness("intake-test-", ai_registry=make_fake_net_registry(net)) as harness:
         yield harness
 
 
 def new_user(h: Harness, ai: bool = True) -> Client:
-    c, _ = h.make_user(key=KEY if ai else None, ai=ai)
-    return c
+    return h.client(key=KEY if ai else None, ai=ai)
 
 
 def sent() -> list[dict[str, Any]]:

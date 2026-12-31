@@ -1,9 +1,9 @@
-"""서버 시작 (TypeScript 판 server/index.ts). 설정은 모두 환경 변수(.env 포함)로 한다:
+"""서버 시작 (개발용 `python -m realestate.server.main`; 설치판·`python -m realestate` 는 realestate.launcher 를 쓴다). 설정은 환경 변수(.env 포함)로 한다:
 
-  PORT(8787) HOST(127.0.0.1) DATA_DIR(REALESTATE_DATA_DIR 또는 ./data)  APP_SECRET(운영 필수, API 키 암호화)  APP_ORIGIN(운영 필수)
-  ADMIN_USERNAME / ADMIN_INITIAL_PASSWORD (사용자가 없을 때 첫 관리자 생성)  TRUST_PROXY=1  COOKIE_SECURE=0  RENDER_CONCURRENCY
+  PORT(8787)  HOST(127.0.0.1; 루프백이 아니면 ALLOW_NON_LOOPBACK_HOST=1 필요)  ALLOWED_HOSTS  DATA_DIR(REALESTATE_DATA_DIR 또는 ./data)
+  APP_SECRET(선택, API 키 암호화)  RENDER_CONCURRENCY
 
-기본은 127.0.0.1 에만 바인딩한다(이 PC 에서만 접속). 만료된 세션은 앱 수명 동안 한 시간마다 정리한다(server/app.py 의 lifespan).
+기본은 127.0.0.1 에만 바인딩한다(이 PC 에서만 접속). 로그인이 없으므로 접근 통제는 바인딩 주소와 Host·Origin 검사(server/http.py)다.
 """
 
 from __future__ import annotations
@@ -82,6 +82,7 @@ class BuiltApp:
 
 def build_app(dotenv_paths: Sequence[Path] | None = None, log: Callable[[str], None] | None = None) -> BuiltApp:
     """환경 변수(.env 포함)로 서비스 묶음과 화면을 만든다. dotenv_paths 가 없으면 ./.env, 프로젝트 루트의 .env 를 차례로 찾는다."""
+    from realestate.launcher import bind_host
     from realestate.server.app import create_app
     from realestate.server.context import AppConfig
 
@@ -89,7 +90,7 @@ def build_app(dotenv_paths: Sequence[Path] | None = None, log: Callable[[str], N
         if load_dotenv(candidate):
             break
     port = int(os.environ.get("PORT") or 8787)
-    host = os.environ.get("HOST") or "127.0.0.1"
+    host = bind_host()
     dd = Path(os.environ["DATA_DIR"]).resolve() if os.environ.get("DATA_DIR") else data_dir()
     os.environ["REALESTATE_DATA_DIR"] = str(dd)  # paths.* 와 서버가 같은 폴더를 보게 한다
     cfg = AppConfig(data_dir=dd, root=ROOT, env=dict(os.environ), system_proxy=True, log=log)
@@ -99,15 +100,12 @@ def build_app(dotenv_paths: Sequence[Path] | None = None, log: Callable[[str], N
 
 
 def run() -> None:
-    """서버를 시작한다 (개발용 `python -m realestate.server.main`; 설치판·`python -m realestate` 는 realestate.launcher 를 쓴다). 종료는 Ctrl+C."""
+    """서버를 시작한다 (개발용). 종료는 Ctrl+C."""
     import uvicorn
 
     built = build_app()
+    print(f"서버: http://{built.host}:{built.port}{' (화면 포함)' if built.mounted else ' (API 만)'}", flush=True)
     ctx = built.ctx
-    print(
-        f"서버: http://{built.host}:{built.port} ({'운영' if ctx.production else '개발'}{', 화면 포함' if built.mounted else ', API 만'})",
-        flush=True,
-    )
     try:
         uvicorn.run(built.app, host=built.host, port=built.port, log_level="warning")
     except KeyboardInterrupt:

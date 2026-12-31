@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
@@ -15,7 +17,7 @@ from realestate.lib.approval import create_approval
 from realestate.lib.samples import sample_project
 from realestate.server.ai.network import FetchInit
 from realestate.server.db import open_db
-from realestate.server.youtube import YOUTUBE_SCOPE, YoutubeError, YoutubeService
+from realestate.server.youtube import YOUTUBE_SCOPE, YoutubeConfig, YoutubeError, YoutubeService
 from tests._server_app_helpers import Client, Harness, RenderLog
 
 REFRESH = "rt-SECRET-refresh-token-value"
@@ -75,21 +77,25 @@ ENV = {
 }
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def h() -> Iterator[Harness]:
     with Harness("yt-test-", env=ENV, run_render=RenderLog(), youtube_fetch=google_fetch) as harness:
         yield harness
 
 
 def new_user(h: Harness) -> Client:
-    return h.make_user()[0]
+    return h.client()
+
+
+# Google 이 사용자를 돌려보내는 최상위 탐색(다른 사이트에서 온 이동, 쿠키·세션 없음)
+GOOGLE_RETURN = {"sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "document"}
 
 
 def connect(c: Client) -> None:
     """Google 동의 화면을 거친 것처럼 채널을 연결한다"""
     url = c.post("/api/youtube/connect").body["url"]
     state = parse_qs(urlsplit(url).query)["state"][0]
-    cb = c.get(f"/api/youtube/callback?code=auth-code&state={state}")
+    cb = c.req("GET", f"/api/youtube/callback?code=auth-code&state={state}", headers=GOOGLE_RETURN)
     assert cb.headers["location"] == "/#/settings?youtube=connected"
 
 
@@ -115,16 +121,44 @@ def codes(s: dict[str, Any]) -> list[str]:
 # ---------- YouTube 채널 연결 ----------
 def test_without_google_client_connect_cannot_start() -> None:
     svc = YoutubeService(open_db(":memory:"), "k" * 40, google_fetch, None, DEV_REDIRECT)
-    st = svc.status("u1")
+    st = svc.status("local")
     assert st["configured"] is False and st["connected"] is False
     with pytest.raises(YoutubeError, match="GOOGLE_CLIENT_ID"):
-        svc.begin_connect("u1")
+        svc.begin_connect("local")
 
 
-def test_pkce_state_url_rejects_other_user_reuse_and_bad_state_and_never_exposes_tokens(h: Harness) -> None:
+def _state(url: str) -> str:
+    return parse_qs(urlsplit(url).query)["state"][0]
+
+
+def test_oauth_state_is_random_single_use_and_expires() -> None:
+    now = [datetime(2027, 1, 1, tzinfo=UTC)]
+    svc = YoutubeService(
+        open_db(":memory:"), "k" * 40, google_fetch, YoutubeConfig("id", "secret", DEV_REDIRECT), DEV_REDIRECT, None, lambda: now[0]
+    )
+
+    def complete(state: str) -> str:
+        try:
+            asyncio.run(svc.complete_connect("local", state, "auth-code"))
+        except YoutubeError as e:
+            return e.code
+        return "ok"
+
+    states = [_state(svc.begin_connect("local")["url"]) for _ in range(20)]
+    assert len(set(states)) == 20 and all(len(s) >= 40 for s in states)  # 추측할 수 없는 무작위 값 (256 비트)
+    assert complete("guessed-state") == "BAD_STATE"
+    assert complete(states[0]) == "ok"
+    assert complete(states[0]) == "BAD_STATE"  # 한 번만 쓸 수 있다
+    now[0] += timedelta(minutes=11)
+    assert complete(states[1]) == "BAD_STATE"  # 10분이 지나면 만료
+    fresh = _state(svc.begin_connect("local")["url"])
+    now[0] += timedelta(minutes=9)
+    assert complete(fresh) == "ok"
+
+
+def test_callback_needs_no_session_and_state_is_pkce_bound_single_use_and_tokens_stay_hidden(h: Harness) -> None:
     google.calls.clear()
     c = new_user(h)
-    other = new_user(h)
     url = c.post("/api/youtube/connect").body["url"]
     q = parse_qs(urlsplit(url).query)
     assert q["scope"] == [YOUTUBE_SCOPE]
@@ -132,14 +166,12 @@ def test_pkce_state_url_rejects_other_user_reuse_and_bad_state_and_never_exposes
     assert q["access_type"] == ["offline"]
     state = q["state"][0]
 
-    # 다른 사용자의 세션으로는 이 state 를 완료할 수 없다
-    assert "youtube=error" in other.get(f"/api/youtube/callback?code=x&state={state}").headers["location"]
-    # (위 시도로 state 는 소모됨) 새로 시작해서 정상 완료
-    state2 = parse_qs(urlsplit(c.post("/api/youtube/connect").body["url"]).query)["state"][0]
-    assert "youtube=error" in c.get("/api/youtube/callback?code=x&state=bad-state").headers["location"]
-    ok = c.get(f"/api/youtube/callback?code=auth-code&state={state2}")
-    assert ok.headers["location"] == "/#/settings?youtube=connected"
-    assert "youtube=error" in c.get(f"/api/youtube/callback?code=auth-code&state={state2}").headers["location"]  # 재사용 불가
+    # 쿠키 없이, 다른 사이트(Google)에서 이동해 온 요청도 완료된다. 잘못된 state 는 거부된다.
+    assert "youtube=error" in c.req("GET", "/api/youtube/callback?code=x&state=bad-state", headers=GOOGLE_RETURN).headers["location"]
+    ok = c.req("GET", f"/api/youtube/callback?code=auth-code&state={state}", headers=GOOGLE_RETURN)
+    assert ok.status == 302 and ok.headers["location"] == "/#/settings?youtube=connected"
+    assert "set-cookie" not in ok.headers
+    assert "youtube=error" in c.req("GET", f"/api/youtube/callback?code=auth-code&state={state}", headers=GOOGLE_RETURN).headers["location"]  # 재사용 불가
 
     exchange = google.find(lambda g: g["url"].startswith("https://oauth2.googleapis.com/token"))
     assert exchange["body"]["grant_type"] == "authorization_code" and exchange["body"]["code"] == "auth-code"
@@ -150,15 +182,14 @@ def test_pkce_state_url_rejects_other_user_reuse_and_bad_state_and_never_exposes
     assert REFRESH not in st.text and "client-secret-value" not in st.text
     stored = "".join(r["refresh_enc"] for r in h.ctx.db.execute("SELECT refresh_enc FROM youtube_accounts").fetchall())
     assert REFRESH not in stored
-    assert other.get("/api/youtube/status").body["connected"] is False
+    assert h.ctx.db.execute("SELECT user_id FROM youtube_accounts").fetchone()["user_id"] == "local"
 
 
 def test_callback_without_code_or_with_error_redirects_with_reason(h: Harness) -> None:
     c = new_user(h)
     for q in ["", "?error=access_denied&state=x", "?code=x"]:
-        loc = c.get(f"/api/youtube/callback{q}").headers["location"]
+        loc = c.req("GET", f"/api/youtube/callback{q}", headers=GOOGLE_RETURN).headers["location"]
         assert loc.startswith("/#/settings?youtube=error&reason=")
-    assert h.client().get("/api/youtube/callback?code=x&state=y").status == 401
 
 
 def test_disconnect_clears_connection_and_asks_google_to_revoke(h: Harness) -> None:
@@ -184,10 +215,9 @@ def test_unconnected_unapproved_or_unrendered_cannot_upload_and_reasons_are_give
     assert c.post(f"/api/projects/{pid}/youtube/upload", {}).body["error"]["code"] == "CONFIRM_REQUIRED"
 
 
-def test_uploads_approved_publish_render_privately_and_blocks_duplicates_and_other_users(h: Harness) -> None:
+def test_uploads_approved_publish_render_privately_and_blocks_duplicates(h: Harness) -> None:
     google.calls.clear()
     c = new_user(h)
-    other = new_user(h)
     connect(c)
     pid = project_with_publish_render(h, c)
     before = c.get(f"/api/projects/{pid}/youtube").body
@@ -215,8 +245,7 @@ def test_uploads_approved_publish_render_privately_and_blocks_duplicates_and_oth
     assert put["bytes"] == len(b"FAKE-MP4-BYTES")
 
     assert c.post(f"/api/projects/{pid}/youtube/upload", {"confirm": True}).status == 422
-    assert other.get(f"/api/projects/{pid}/youtube").status == 404
-    assert other.delete(f"/api/projects/{pid}/youtube/{u['id']}").status == 404
+    assert c.delete(f"/api/projects/{pid}/youtube/yt_nope").status == 404
 
 
 def test_price_change_after_render_blocks_upload_and_marks_existing_video_stale(h: Harness) -> None:
@@ -322,9 +351,8 @@ def test_revoked_grant_is_recorded_and_connection_is_cleared_for_reconnect(h: Ha
 
 def test_interrupted_uploads_are_marked_failed_on_restart(h: Harness) -> None:
     db = open_db(":memory:")
-    db.execute("INSERT INTO users (id, username, display_name, role, password_hash, created_at) VALUES ('u1','u1','u1','user','x','t')")
     db.execute(
-        "INSERT INTO youtube_uploads (id, user_id, project_id, file, status, title, versions_hash, created_at, updated_at) VALUES ('yt_1','u1','p1','f.mp4','uploading','t','h','t','t')"
+        "INSERT INTO youtube_uploads (id, user_id, project_id, file, status, title, versions_hash, created_at, updated_at) VALUES ('yt_1','local','p1','f.mp4','uploading','t','h','t','t')"
     )
     YoutubeService(db, "k" * 40, google_fetch, None, DEV_REDIRECT)
     row = db.execute("SELECT status, error FROM youtube_uploads WHERE id = 'yt_1'").fetchone()

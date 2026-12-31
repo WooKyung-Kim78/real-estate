@@ -494,7 +494,7 @@ def build_photos_tab(state: EditorState, rerender: Callable[[], None]) -> None:
     with section(
         f"사진 ({len(photos)}/{MAX_PHOTOS})",
         "해당 매물(호실)의 실제 사진만 사용하세요. 다른 호실 사진, 구조·전망을 바꾸는 생성형 보정 사진은 사용할 수 없습니다. 사진 확인은 아래 안내문에서 한 번만 체크합니다. "
-        "사진은 서버에 로그인한 내 계정의 매물로만 저장되며, 다른 사용자는 볼 수 없습니다.",
+        "사진은 이 PC 의 데이터 폴더에만 저장됩니다.",
         mark="photos-section",
     ):
         uploader = ui.upload(multiple=True, auto_upload=True, on_multi_upload=upload).props(

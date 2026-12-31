@@ -50,15 +50,14 @@ async def fake_speech(url: str, init: FetchInit) -> httpx.Response:
     return httpx.Response(200, content=wav(3), headers={"content-type": "audio/wav"})
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def h() -> Iterator[Harness]:
     with Harness("narr-test-", tts_platform="win32", tts_runner=fake_runner, tts_fetch=fake_speech) as harness:
         yield harness
 
 
 def new_user(h: Harness, with_key: bool = False) -> Client:
-    c, _ = h.make_user(key=KEY if with_key else None)
-    return c
+    return h.client(key=KEY if with_key else None)
 
 
 def sample_id(c: Client) -> str:
@@ -80,9 +79,8 @@ def test_only_korean_pc_voices_openai_voices_need_a_key_and_builtin_music_is_lis
 
 
 # ---------- 아나운서 음성 만들기 ----------
-def test_pc_voice_makes_scene_clips_reuses_existing_ones_and_files_are_owner_only(h: Harness) -> None:
+def test_pc_voice_makes_scene_clips_and_reuses_existing_ones(h: Harness) -> None:
     c = new_user(h)
-    other = new_user(h)
     pid = sample_id(c)
     calls.sapi = 0
     r = c.post(f"/api/projects/{pid}/narration", {"voice": "sapi:Microsoft Heami Desktop"})
@@ -102,7 +100,7 @@ def test_pc_voice_makes_scene_clips_reuses_existing_ones_and_files_are_owner_onl
     file = nar["clips"][0]["src"].replace("user-media/", "")
     got = c.get(f"/api/media/{file}")
     assert (got.status, got.headers["content-type"]) == (200, "audio/wav")
-    assert other.get(f"/api/media/{file}").status == 404
+    assert c.get("/api/media/" + "0" * 32 + ".wav").status == 404
 
     # 다시 만들면 이미 있는 클립을 재사용한다
     c.post(f"/api/projects/{pid}/narration", {"voice": "sapi:Microsoft Heami Desktop"})
@@ -130,13 +128,13 @@ def test_openai_voice_needs_user_consent_then_uses_own_key(h: Harness) -> None:
     assert c.post("/api/narration/consent", {"provider": "gemini"}).status == 400
 
 
-def test_bad_unavailable_or_keyless_voices_and_other_users_projects_are_rejected(h: Harness) -> None:
+def test_bad_unavailable_or_keyless_voices_and_unknown_projects_are_rejected(h: Harness) -> None:
     c = new_user(h)
     pid = sample_id(c)
     assert c.post(f"/api/projects/{pid}/narration", {"voice": "sapi:Nobody"}).body["error"]["code"] == "BAD_VOICE"
     no_key = c.post(f"/api/projects/{pid}/narration", {"voice": "openai:alloy"})
     assert (no_key.status, no_key.body["error"]["code"]) == (409, "VOICE_UNAVAILABLE")
-    assert new_user(h).post(f"/api/projects/{pid}/narration", {"voice": "sapi:Microsoft Heami Desktop"}).status == 404  # 남의 매물
+    assert c.post("/api/projects/p_ffffffffffffffffff/narration", {"voice": "sapi:Microsoft Heami Desktop"}).status == 404
 
 
 # ---------- WAV 길이 ----------

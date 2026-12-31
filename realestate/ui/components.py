@@ -29,29 +29,24 @@
     card(classes='') / card_header(title, description=None, *, icon=None) / card_content(classes='')   Card·CardHeader·CardContent
     dialog_frame(title, description=None, *, width='max-w-md') -> 컨텍스트(ui.dialog)    `with dialog_frame('제목') as dlg:` 안에 본문을 넣고 dlg.open()
     field(label) -> ui.column,  hint(text),  text_input(...) -> ui.input,  button(...) -> ui.button,  set_busy(btn, busy)
-    skeleton(classes), format_date_time(iso), format_date(iso), change_password_form(...)
+    skeleton(classes), format_date_time(iso), format_date(iso)
 """
-
-# ruff: noqa: SIM117 - NiceGUI 는 with 중첩으로 요소 트리를 만든다
 
 from __future__ import annotations
 
-import asyncio
-import inspect
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import date, datetime
 from typing import Any, Literal
 
 from nicegui import ui
 
-from realestate.lib.app_types import PASSWORD_MIN_LENGTH, WORKFLOW_LABEL, WORKFLOW_STATUSES, SessionUser, WorkflowStatus, password_problem
+from realestate.lib.app_types import WORKFLOW_LABEL, WORKFLOW_STATUSES, WorkflowStatus
 from realestate.lib.issues import APPROVAL_STEP_CODES, split_issues
 from realestate.lib.photo_attestation import PHOTO_ATTESTATION_ITEMS, attestation_state, clear_photo_confirmation, confirm_all_photos
 from realestate.lib.schema import Project
 from realestate.lib.validate import Issue
 from realestate.ui import theme
-from realestate.ui.session import error_message, get_ctx, page_request, session_token, toast
 
 __all__ = [
     "APPROVAL_STEP_CODES",
@@ -63,7 +58,6 @@ __all__ = [
     "card",
     "card_content",
     "card_header",
-    "change_password_form",
     "confirm",
     "dialog_frame",
     "field",
@@ -308,78 +302,6 @@ def format_date(iso: str | None) -> str:
         return "-"
     d = _parse(iso)
     return f"{d.year}. {d.month:02d}. {d.day:02d}." if d else iso
-
-
-# ---------- 비밀번호 변경 ----------
-async def _maybe_await(r: object) -> None:
-    if inspect.isawaitable(r):
-        await r
-
-
-def change_password_form(
-    on_changed: Callable[[SessionUser], Awaitable[None] | None],
-    on_cancel: Callable[[], Any] | None = None,
-    submit_label: str = "비밀번호 변경",
-    marker_prefix: str = "pw",
-) -> None:
-    """현재/새/확인 비밀번호 입력 (ChangePasswordForm.tsx). Enter 로 제출한다. 성공하면 on_changed(바뀐 사용자) 를 부른다.
-    테스트 표식: {marker_prefix}-current / -new / -confirm / -submit / -cancel (사용자 메뉴의 대화상자는 'menu-pw')"""
-    busy = False
-
-    async def submit() -> None:
-        nonlocal busy
-        if busy:
-            return
-        current, nxt, confirm_pw = cur.value or "", new.value or "", again.value or ""
-        problem = password_problem(nxt)
-        if not current:
-            return show("현재 비밀번호를 입력하세요")
-        if problem:
-            return show(problem)
-        if nxt != confirm_pw:
-            return show("새 비밀번호와 확인 입력이 다릅니다")
-        if nxt == current:
-            return show("새 비밀번호는 현재 비밀번호와 달라야 합니다")
-        busy = True
-        set_busy(submit_btn, True)
-        show("")
-        try:
-            req = page_request()
-            user = get_ctx().auth.get_session(session_token(req))
-            if user is None:
-                return show("로그인이 필요합니다")
-            changed = await asyncio.to_thread(get_ctx().auth.change_password, user.id, current, nxt, session_token(req))
-        except Exception as e:  # noqa: BLE001 - AuthError(약한 비밀번호·현재 비밀번호 불일치 등)의 메시지를 그대로 보인다
-            show(error_message(e))
-            return
-        finally:
-            busy = False
-            set_busy(submit_btn, False)
-        toast("비밀번호를 변경했습니다", "success")
-        for el in (cur, new, again):
-            el.set_value("")
-        await _maybe_await(on_changed(changed))
-
-    def show(msg: str) -> None:
-        error_box.set_visibility(bool(msg))
-        error_label.set_text(msg)
-
-    with ui.column().classes("w-full gap-4"):
-        with field("현재 비밀번호"):
-            cur = text_input(password=True, marker=f"{marker_prefix}-current", autocomplete="current-password", on_enter=submit)
-        with field("새 비밀번호"):
-            new = text_input(password=True, marker=f"{marker_prefix}-new", autocomplete="new-password", on_enter=submit)
-            hint(f"영문과 숫자를 모두 포함해 {PASSWORD_MIN_LENGTH}자 이상 입력하세요.")
-        with field("새 비밀번호 확인"):
-            again = text_input(password=True, marker=f"{marker_prefix}-confirm", autocomplete="new-password", on_enter=submit)
-        with ui.column().classes("w-full") as error_box:
-            with alert("destructive"):
-                error_label = ui.label().classes("leading-relaxed")
-        error_box.set_visibility(False)
-        with ui.row().classes("w-full justify-end gap-2"):
-            if on_cancel:
-                button("취소", variant="outline", on_click=on_cancel, marker=f"{marker_prefix}-cancel")
-            submit_btn = button(submit_label, on_click=submit, marker=f"{marker_prefix}-submit")
 
 
 # ---------- 검증 항목 카드 ----------

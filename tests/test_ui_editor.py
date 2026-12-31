@@ -14,13 +14,15 @@ from nicegui.testing import User
 from nicegui.testing.user_simulation import user_simulation
 from PIL import Image
 
-from realestate.lib.app_types import SessionUser
+from realestate.lib.app_types import LOCAL_USER, LocalUser
 from realestate.lib.compare.asking import ASKING_CSV_HEADERS
 from realestate.lib.schema import Project
 from realestate.ui.preview import render_frame
 from tests import _ui_env
 from tests._server_app_helpers import FakeNet, RenderLog, make_fake_net_registry
-from tests._ui_env import MAIN_FILE, USER_PW
+from tests._ui_env import MAIN_FILE
+
+bob = LOCAL_USER  # 로그인이 없으므로 모든 화면은 고정된 로컬 사용자의 데이터를 본다
 
 
 @pytest.fixture
@@ -36,21 +38,9 @@ async def user(env: _ui_env.UiEnv) -> AsyncIterator[User]:
         yield u
 
 
-def make_user(env: _ui_env.UiEnv, username: str = "bob") -> SessionUser:
-    return env.ctx.auth.create_user(username, username.title(), USER_PW, "user", must_change_password=False)  # type: ignore[arg-type]
-
-
 async def settle(n: int = 10) -> None:
     for _ in range(n):
         await asyncio.sleep(0.05)
-
-
-async def login(user: User, username: str = "bob") -> None:
-    await user.open("/login")
-    user.find(marker="login-username").type(username)
-    user.find(marker="login-password").type(USER_PW)
-    user.find(marker="login-submit").click()
-    await settle()
 
 
 def first_sample(env: _ui_env.UiEnv) -> str:
@@ -59,20 +49,18 @@ def first_sample(env: _ui_env.UiEnv) -> str:
     return names[0]
 
 
-def create_project(env: _ui_env.UiEnv, bob: SessionUser, sample: bool = False) -> str:
-    return env.ctx.store.create(bob.id, {"sample": first_sample(env)} if sample else {}).id
+def create_project(env: _ui_env.UiEnv, owner: LocalUser, sample: bool = False) -> str:
+    return env.ctx.store.create(owner.id, {"sample": first_sample(env)} if sample else {}).id
 
 
-def stored(env: _ui_env.UiEnv, bob: SessionUser, pid: str) -> Project:
-    rec = env.ctx.repo.get(bob.id, pid)
+def stored(env: _ui_env.UiEnv, owner: LocalUser, pid: str) -> Project:
+    rec = env.ctx.repo.get(owner.id, pid)
     assert rec is not None
     return rec.project
 
 
 async def test_listings_shows_projects_and_filters(user: User, env: _ui_env.UiEnv) -> None:
-    bob = make_user(env)
     pid = create_project(env, bob, sample=True)
-    await login(user)
     await user.open("/listings")
     await user.should_see("내 매물")
     await user.should_see(marker=f"project-{pid}")
@@ -82,9 +70,7 @@ async def test_listings_shows_projects_and_filters(user: User, env: _ui_env.UiEn
 
 
 async def test_listings_purge_requires_trash_and_confirm(user: User, env: _ui_env.UiEnv) -> None:
-    bob = make_user(env)
     pid = create_project(env, bob, sample=True)
-    await login(user)
     await user.open("/listings")
     env.ctx.store.set_status(bob.id, pid, "deleted")
     user.find(marker="filter-deleted").click()
@@ -99,8 +85,6 @@ async def test_listings_purge_requires_trash_and_confirm(user: User, env: _ui_en
 
 
 async def test_listings_new_dialog_creates_blank_project(user: User, env: _ui_env.UiEnv) -> None:
-    bob = make_user(env)
-    await login(user)
     await user.open("/listings?new=1")
     await user.should_see("새 매물 만들기")
     user.find(marker="new-blank").click()
@@ -110,9 +94,7 @@ async def test_listings_new_dialog_creates_blank_project(user: User, env: _ui_en
 
 
 async def test_editor_edit_save_persists_and_issue_panel(user: User, env: _ui_env.UiEnv) -> None:
-    bob = make_user(env)
     pid = create_project(env, bob)
-    await login(user)
     await user.open(f"/projects/{pid}")
     await user.should_see("새 매물 (단지명 미입력)")
     await user.should_see("저장됨")
@@ -131,9 +113,7 @@ async def test_editor_edit_save_persists_and_issue_panel(user: User, env: _ui_en
 
 
 async def test_editor_invalid_date_is_not_applied(user: User, env: _ui_env.UiEnv) -> None:
-    bob = make_user(env)
     pid = create_project(env, bob)
-    await login(user)
     await user.open(f"/projects/{pid}")
     user.find(marker="listing.useApprovalDate").type("2020-0")
     await settle()
@@ -144,9 +124,7 @@ async def test_editor_invalid_date_is_not_applied(user: User, env: _ui_env.UiEnv
 
 
 async def test_editor_json_dialog(user: User, env: _ui_env.UiEnv) -> None:
-    bob = make_user(env)
     pid = create_project(env, bob, sample=True)
-    await login(user)
     await user.open(f"/projects/{pid}")
     data = stored(env, bob, pid).to_json_dict()
     data["office"]["name"] = "JSON중개"
@@ -173,9 +151,7 @@ def _png() -> bytes:
 
 
 async def test_editor_photos_upload_reorder_attest_and_delete(user: User, env: _ui_env.UiEnv) -> None:
-    bob = make_user(env)
     pid = create_project(env, bob)
-    await login(user)
     await user.open(f"/projects/{pid}")
     user.find(marker="tab-photos").click()
     await settle()
@@ -209,10 +185,8 @@ async def test_editor_photos_upload_reorder_attest_and_delete(user: User, env: _
 
 
 async def test_editor_compare_import_csv(user: User, env: _ui_env.UiEnv) -> None:
-    bob = make_user(env)
     pid = create_project(env, bob, sample=True)
     deal = stored(env, bob, pid).listing.dealType
-    await login(user)
     await user.open(f"/projects/{pid}")
     user.find(marker="tab-compare").click()
     await settle()
@@ -239,9 +213,7 @@ async def test_editor_compare_import_csv(user: User, env: _ui_env.UiEnv) -> None
 
 
 async def test_editor_approval_flow(user: User, env: _ui_env.UiEnv) -> None:
-    bob = make_user(env)
     pid = create_project(env, bob, sample=True)
-    await login(user)
     await user.open(f"/projects/{pid}")
     user.find(marker="tab-approval").click()
     await settle()
@@ -274,9 +246,7 @@ async def test_editor_approval_flow(user: User, env: _ui_env.UiEnv) -> None:
 
 
 async def test_editor_preview_tab_renders_frame(user: User, env: _ui_env.UiEnv) -> None:
-    bob = make_user(env)
     pid = create_project(env, bob, sample=True)
-    await login(user)
     await user.open(f"/projects/{pid}")
     user.find(marker="tab-preview").click()
     await settle(20)
@@ -332,11 +302,9 @@ async def ai_user(ai_env: _ui_env.UiEnv) -> AsyncIterator[User]:
 
 async def test_editor_ai_caption_flow(ai_user: User, ai_env: _ui_env.UiEnv) -> None:
     env, user = ai_env, ai_user
-    bob = make_user(env)
     env.ctx.vault.set(bob.id, "openai", "sk-ui-test-KEY-0123456789abcdef")
     env.ctx.ai_for(bob).service.update_settings(enabled=True)
     pid = create_project(env, bob, sample=True)
-    await login(user)
     await user.open(f"/projects/{pid}")
     user.find(marker="tab-photos").click()
     await settle()
@@ -362,10 +330,8 @@ async def test_editor_ai_caption_flow(ai_user: User, ai_env: _ui_env.UiEnv) -> N
 
 async def test_listings_new_from_memo_intake(ai_user: User, ai_env: _ui_env.UiEnv) -> None:
     env, user = ai_env, ai_user
-    bob = make_user(env)
     env.ctx.vault.set(bob.id, "openai", "sk-ui-test-KEY-0123456789abcdef")
     env.ctx.ai_for(bob).service.update_settings(enabled=True)
-    await login(user)
     await user.open("/listings?new=1")
     user.find(marker="new-memo").click()
     await settle()
@@ -403,9 +369,7 @@ async def render_user(render_env: _ui_env.UiEnv) -> AsyncIterator[User]:
 
 async def test_editor_render_review_job_shows_progress_and_download(render_user: User, render_env: _ui_env.UiEnv) -> None:
     env, user = render_env, render_user
-    bob = make_user(env)
     pid = create_project(env, bob, sample=True)
-    await login(user)
     await user.open(f"/projects/{pid}")
     user.find(marker="tab-approval").click()
     await settle()
@@ -416,17 +380,13 @@ async def test_editor_render_review_job_shows_progress_and_download(render_user:
     assert len(files) == 1 and files[0].name.startswith(pid)
     await user.should_see(f"{files[0].name} 열기")
 
-async def test_editor_hides_other_users_project(user: User, env: _ui_env.UiEnv) -> None:
-    alice = make_user(env, "alice")
-    make_user(env, "bob")
-    pid = create_project(env, alice, sample=True)
-    await login(user, "bob")
-    await user.open(f"/projects/{pid}")
+async def test_editor_unknown_project_shows_not_found(user: User) -> None:
+    await user.open("/projects/p_ffffffffffffffffff")
     await user.should_see("매물을 불러오지 못했습니다")
     await user.should_see("매물을 찾을 수 없습니다")
 
+
 def test_preview_frame_renders_jpeg(env: _ui_env.UiEnv) -> None:
-    bob = make_user(env)
     pid = create_project(env, bob, sample=True)
     project = stored(env, bob, pid)
     data = render_frame(project, "review", 10, 0.25, media_dir=env.ctx.files.media_dir(bob.id), root=_ui_env.ROOT)

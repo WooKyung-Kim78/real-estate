@@ -1,4 +1,4 @@
-"""설정 화면 (SettingsPage.tsx): AI 사진 설명 · API 키 · 외부 전송 확인 상태 · OpenAI 호환 API(관리자) · YouTube 채널 연결 · 계정(비밀번호 변경).
+"""설정 화면 (SettingsPage.tsx): AI 사진 설명 · API 키 · 외부 전송 확인 상태 · OpenAI 호환 API · YouTube 채널 연결 · 프로그램 정보/업데이트.
 
 서버 라우트(app.py)와 같은 규칙을 서비스 계층(ctx.ai_for / ctx.vault / ctx.youtube)에 직접 적용한다.
 """
@@ -11,10 +11,9 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from nicegui import ui
-from starlette.requests import Request
 
 from realestate.lib.ai.types import ERROR_MESSAGE
-from realestate.lib.app_types import SessionUser
+from realestate.lib.app_types import LOCAL_USER, LocalUser
 from realestate.server.ai.http import url_host
 from realestate.server.ai.openai_compat import validate_compat_input
 from realestate.server.vault import validate_api_key_input
@@ -26,7 +25,6 @@ from realestate.ui.components import (
     card,
     card_content,
     card_header,
-    change_password_form,
     confirm,
     field,
     format_date_time,
@@ -35,13 +33,13 @@ from realestate.ui.components import (
     skeleton,
     text_input,
 )
-from realestate.ui.layout import ROLE_LABEL, page_frame
-from realestate.ui.session import error_message, get_ctx, require_user, revalidate, toast
+from realestate.ui.layout import page_frame
+from realestate.ui.session import error_message, get_ctx, toast
 from realestate.ui.update_ui import update_card
 
 NETWORK_LABEL = {"direct": "직접 연결", "proxy": "고정 프록시 (AI_PROXY_URL)", "pac": "PAC 프록시 (AI_PAC_URL)"}
 NETWORK_EXTRA = (
-    " 사내망이면 서버 운영자가 AI_PAC_URL(PAC 주소) 또는 AI_PROXY_URL 을 설정하고, "
+    " 사내망이면 .env 에 AI_PAC_URL(PAC 주소) 또는 AI_PROXY_URL 을 설정하고, "
     "사내 인증서 오류(SELF_SIGNED_CERT_IN_CHAIN 등)이면 사내 루트 인증서가 Windows 인증서 저장소에 있는지 확인하거나 AI_CA_BUNDLE 에 인증서 파일(.pem)을 지정해야 합니다."
 )
 Settings = dict[str, Any]
@@ -55,7 +53,7 @@ def error_help(code: str | None) -> str:
     if code == "NETWORK":
         return f"{base or '네트워크 오류입니다.'}{NETWORK_EXTRA}"
     if code == "PAC_UNSUPPORTED":
-        return "PAC 가 SOCKS 프록시만 반환해 사용할 수 없습니다. 서버 운영자에게 고정 프록시(AI_PROXY_URL) 설정을 요청하세요."
+        return "PAC 가 SOCKS 프록시만 반환해 사용할 수 없습니다. .env 에 고정 프록시(AI_PROXY_URL)를 설정하세요."
     return base or ""
 
 
@@ -64,31 +62,25 @@ def _separator() -> None:
 
 
 class _AiActions:
-    """로그인한 사용자 기준의 AI 설정 변경 (app.py 의 /api/settings/ai* 라우트와 같은 규칙)"""
+    """AI 설정 변경 (app.py 의 /api/settings/ai* 라우트와 같은 규칙)"""
 
-    def __init__(self, user: SessionUser) -> None:
+    def __init__(self, user: LocalUser) -> None:
         self.user = user
 
-    def _fresh(self) -> SessionUser:
-        u = revalidate(self.user)
-        if u is None:
-            raise PermissionError("로그인이 필요합니다")
-        return u
-
     def public(self) -> Settings:
-        return get_ctx().public_ai(self._fresh())
+        return get_ctx().public_ai(self.user)
 
     def put_settings(self, **patch: Any) -> Settings:
-        u = self._fresh()
+        u = self.user
         ctx = get_ctx()
         ctx.ai_for(u).service.update_settings(**patch)
         return ctx.public_ai(u)
 
     def set_key(self, provider: str, key: str) -> Settings:
-        u = self._fresh()
+        u = self.user
         ctx = get_ctx()
         ai = ctx.ai_for(u)
-        if ai.registry.get(provider) is None and not (ai.is_admin and provider == "openai-compatible"):
+        if ai.registry.get(provider) is None and provider != "openai-compatible":
             raise ValueError("선택할 수 없는 공급자입니다")
         v = validate_api_key_input(key)
         if not v.ok:
@@ -99,10 +91,10 @@ class _AiActions:
         return ctx.public_ai(u)
 
     def delete_key(self, provider: str) -> Settings:
-        u = self._fresh()
+        u = self.user
         ctx = get_ctx()
         ai = ctx.ai_for(u)
-        if ai.registry.get(provider) is None and not (ai.is_admin and provider == "openai-compatible"):
+        if ai.registry.get(provider) is None and provider != "openai-compatible":
             raise ValueError("선택할 수 없는 공급자입니다")
         ctx.vault.delete(u.id, provider)
         self._reset_connection(ai, provider)
@@ -120,12 +112,10 @@ class _AiActions:
     def put_compat(self, base_url: str, label: str, json_mode: str) -> Settings:
         from dataclasses import replace
 
-        u = self._fresh()
+        u = self.user
         ctx = get_ctx()
         ai = ctx.ai_for(u)
-        if not ai.is_admin:
-            raise PermissionError("OpenAI 호환 API 는 관리자만 설정할 수 있습니다")
-        v = validate_compat_input({"baseUrl": base_url, "label": label, "jsonMode": json_mode}, allow_loopback_http=not ctx.production)
+        v = validate_compat_input({"baseUrl": base_url, "label": label, "jsonMode": json_mode}, allow_loopback_http=True)
         if not v.ok or v.config is None:
             raise ValueError(v.message or "")
         ai.store.save_compat(v.config)
@@ -137,7 +127,7 @@ class _AiActions:
         return ctx.public_ai(u)
 
     async def test_connection(self) -> None:
-        await get_ctx().ai_for(self._fresh()).service.test_connection()
+        await get_ctx().ai_for(self.user).service.test_connection()
 
 
 def _api_key_editor(provider: dict[str, Any], apply: Callable[[Settings], None], actions: _AiActions, prefix: str) -> None:
@@ -216,7 +206,7 @@ def _api_key_editor(provider: dict[str, Any], apply: Callable[[Settings], None],
 
 def _compat_card(s: Settings, apply: Callable[[Settings], None], actions: _AiActions) -> None:
     compat = s.get("compat") or {}
-    provider = next((p for p in s["providers"] if p["adminOnly"]), None)
+    provider = next((p for p in s["providers"] if p["custom"]), None)
     busy = False
 
     def show(msg: str) -> None:
@@ -245,13 +235,11 @@ def _compat_card(s: Settings, apply: Callable[[Settings], None], actions: _AiAct
         apply(result)
 
     with card().mark("compat-card"):
-        title_row = card_header(
+        card_header(
             "OpenAI 호환 API",
             "OpenAI Chat Completions 형식(POST {베이스 URL}/chat/completions)을 쓰는 사내·사설 게이트웨이를 추가 공급자로 등록합니다. "
             "조직의 AI 플랫폼으로 개인 사업(부동산 중개) 자료와 매물 사진을 보내는 것이 허용되는지 먼저 확인하세요.",
         )
-        with title_row:
-            badge("관리자 전용", "info")
         with card_content().classes("gap-6"):
             with ui.column().classes("w-full gap-4"):
                 with field("베이스 URL"):
@@ -354,7 +342,7 @@ def _ai_card(s: Settings, apply: Callable[[Settings], None], reload: Callable[[]
             with ui.element("div").classes("grid w-full gap-4 sm:grid-cols-2"):
                 with field("AI 공급자"):
                     ui.select(
-                        {p["id"]: p["label"] + (" (관리자 전용)" if p["adminOnly"] else "") for p in s["providers"]},
+                        {p["id"]: p["label"] + (" (직접 등록)" if p["custom"] else "") for p in s["providers"]},
                         value=s["provider"],
                         on_change=on_provider,
                     ).props("outlined dense").classes("w-full").mark("ai-provider")
@@ -430,7 +418,7 @@ def _ai_card(s: Settings, apply: Callable[[Settings], None], reload: Callable[[]
                     ui.label(NETWORK_LABEL.get(s["network"], s["network"])).classes("mt-1 " + theme.MUTED)
 
 
-def _youtube_card(user: SessionUser) -> None:
+def _youtube_card(user: LocalUser) -> None:
     ctx = get_ctx()
     state: dict[str, Any] = {"s": None, "load_error": "", "busy": None}
 
@@ -442,8 +430,6 @@ def _youtube_card(user: SessionUser) -> None:
             state["load_error"] = error_message(e)
 
     async def connect() -> None:
-        if revalidate(user) is None:
-            return
         state["busy"] = "connect"
         body.refresh()
         try:
@@ -455,8 +441,6 @@ def _youtube_card(user: SessionUser) -> None:
         ui.navigate.to(url)
 
     async def disconnect() -> None:
-        if revalidate(user) is None:
-            return
         s = state["s"]
         title = s.get("channel", {}).get("title") if s else None
         ok = await confirm(
@@ -514,9 +498,9 @@ def _youtube_card(user: SessionUser) -> None:
 
                         button("다시 시도", variant="outline", small=True, on_click=retry)
                 if s and not s["configured"]:
-                    with alert("warning", "서버에 Google OAuth 설정이 없습니다"):
+                    with alert("warning", "Google OAuth 설정이 없습니다"):
                         ui.label(
-                            "관리자가 서버에 Google OAuth 클라이언트(GOOGLE_CLIENT_ID/SECRET)를 설정해야 합니다. Google Cloud 콘솔의 승인된 리디렉션 URI에는 아래 주소를 등록합니다."
+                            ".env 에 Google OAuth 클라이언트(GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET)를 적고 프로그램을 다시 시작하세요. Google Cloud 콘솔의 승인된 리디렉션 URI에는 아래 주소를 등록합니다."
                         ).classes("leading-relaxed")
                         with ui.row().classes("w-full flex-nowrap gap-1.5"):
                             ui.input(value=s["redirectUri"]).props('outlined dense readonly aria-label="리디렉션 URI"').classes(
@@ -561,10 +545,8 @@ def _youtube_card(user: SessionUser) -> None:
 
 
 @ui.page("/settings")
-def settings_page(request: Request, youtube: str | None = None, reason: str | None = None) -> None:
-    user = require_user(request)
-    if user is None:
-        return
+def settings_page(youtube: str | None = None, reason: str | None = None) -> None:
+    user = LOCAL_USER
     actions = _AiActions(user)
     state: dict[str, Any] = {"s": None, "error": ""}
 
@@ -583,7 +565,7 @@ def settings_page(request: Request, youtube: str | None = None, reason: str | No
         state["s"], state["error"] = s, ""
         ai_section.refresh()
 
-    with page_frame("설정", user):
+    with page_frame("설정"):
         # Google 인증을 마치고 돌아오면 /settings?youtube=connected|error&reason=... 로 온다. 결과를 알리고 주소를 정리한다.
         if youtube:
             if youtube == "connected":
@@ -595,7 +577,7 @@ def settings_page(request: Request, youtube: str | None = None, reason: str | No
         with ui.column().classes("mx-auto w-full max-w-3xl gap-5"):
             with ui.column().classes("gap-0"):
                 ui.label("설정").classes(theme.H1)
-                ui.label("AI 사진 설명과 내 계정을 관리합니다. 설정과 API 키는 로그인한 사용자별로 따로 저장됩니다.").classes(
+                ui.label("AI 사진 설명과 YouTube 연결을 설정합니다. 설정과 API 키는 이 PC 의 데이터 폴더에 저장됩니다.").classes(
                     "text-sm " + theme.MUTED
                 )
 
@@ -612,21 +594,12 @@ def settings_page(request: Request, youtube: str | None = None, reason: str | No
                         skeleton("h-40 w-full")
                 if s is not None:
                     _ai_card(s, apply, reload, actions)
-                    if "compat" in s:
-                        _compat_card(s, apply, actions)
+                    _compat_card(s, apply, actions)
 
             load()
             ai_section()
             _youtube_card(user)
-
-            with card().mark("account-card"):
-                card_header("계정", f"{user.displayName} (@{user.username}) · {ROLE_LABEL[user.role]}")
-                with card_content(""):
-                    ui.label("비밀번호 변경").classes("text-sm font-semibold")
-                    with ui.column().classes("w-full max-w-sm"):
-                        change_password_form(lambda _u: None)
-
-            update_card(user)
+            update_card()
 
 
 __all__ = ["error_help", "settings_page"]

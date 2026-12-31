@@ -7,15 +7,14 @@ from __future__ import annotations
 from typing import Any
 
 from nicegui import ui
-from starlette.requests import Request
 
-from realestate.lib.app_types import WORKFLOW_LABEL, ProjectSummary, WorkflowStatus
+from realestate.lib.app_types import LOCAL_USER, WORKFLOW_LABEL, ProjectSummary, WorkflowStatus
 from realestate.lib.media import photo_url
 from realestate.ui import theme
 from realestate.ui.components import alert, badge, button, card, confirm, format_date, skeleton, workflow_select
 from realestate.ui.layout import page_frame
 from realestate.ui.pages.listings_new import create_new_listing_dialog
-from realestate.ui.session import error_message, get_ctx, notify, require_user, toast
+from realestate.ui.session import error_message, get_ctx, notify, toast
 
 FILTERS = (
     ("all", "전체"),
@@ -31,12 +30,10 @@ def _sample_label(name: str) -> str:
 
 
 @ui.page("/listings")
-async def listings_page(request: Request, new: str | None = None) -> None:
-    user = require_user(request)
-    if user is None:
-        return
+async def listings_page(new: str | None = None) -> None:
+    user = LOCAL_USER
     ctx = get_ctx()
-    with page_frame("내 매물", user):
+    with page_frame("내 매물"):
         st: dict[str, Any] = {"filter": "all", "query": "", "projects": None, "counts": None, "error": ""}
 
         def go_editor(pid: str) -> None:

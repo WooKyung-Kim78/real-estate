@@ -1,64 +1,58 @@
-"""다중 사용자 API 서버 (FastAPI). TypeScript 판 server/app.ts 와 같은 경로·상태 코드·JSON 모양·오류 코드·한글 메시지를 제공한다.
+"""로컬 API 서버 (FastAPI). 이 PC 한 사람(관리자)만 쓰는 설치형 앱의 API 다. 로그인·세션·쿠키는 없고, 모든 요청은 고정된 로컬 사용자(LOCAL_USER)의 것으로 처리한다.
 
-아이디/비밀번호 로그인(쿠키 세션), 관리자 사용자 관리, 사용자별 AI 키(암호화 보관), 사용자별 매물·사진·결과물 격리, 작업 상태(저장/진행중/완료/삭제)를 다룬다.
+접근 통제는 server/http.py 의 가드가 맡는다: Host 허용 목록(DNS 리바인딩), Origin·Sec-Fetch-Site(다른 웹사이트가 로컬 API 를 부르는 CSRF) 검사.
+127.0.0.1 에만 바인딩하는 것(launcher·main)과 함께 이 둘이 "이 PC 의 브라우저에서 열린 같은 출처의 화면만 API 를 쓴다"는 보장이다.
+AI 키·YouTube 토큰 암호화 보관, 매물·사진·결과물 저장(data_dir()/users/local/…), 작업 상태(저장/진행중/완료/삭제)를 다룬다.
 서버는 외부 URL 을 조회·파싱하지 않고, AI 호출은 사용자가 명시적으로 요청·동의한 사진 1장 단위로만 한다.
 라우트 핸들러는 얇은 포장일 뿐이고 실제 일은 프레임워크 비종속 서비스(server/context.py 의 AppContext 가 묶는다)가 한다:
 ProjectStore·UserFiles(projects.py), YoutubeService(youtube.py), NarrationService(narration.py), RenderJobs(render_jobs.py), AiService(ai/service.py).
 NiceGUI 화면은 app.state.ctx (AppContext) 의 서비스를 직접 불러 쓰면 된다.
 
 공통 규칙
-- 모든 응답에 보안 헤더. 오류 JSON: {"error": {"code", "message"}}. 상태 변경(POST/PUT/PATCH/DELETE) 요청은 헤더 X-Requested-With 가 필요하다(CSRF).
-- 인증: 쿠키 sid. 없으면 401 UNAUTHENTICATED. 임시 비밀번호 상태면 /auth/me·logout·change-password 외에는 403 PASSWORD_CHANGE_REQUIRED.
-- 남의 매물·작업·파일은 존재하지 않는 것처럼 404.
+- 모든 응답에 보안 헤더. 오류 JSON: {"error": {"code", "message"}}. 상태 변경(POST/PUT/PATCH/DELETE) 요청은 헤더 X-Requested-With 가 필요하고
+  Origin·Sec-Fetch-Site 가 같은 출처여야 한다(CSRF). 허용되지 않은 Host 는 403 BAD_HOST, 다른 출처 요청은 403 CSRF / CROSS_SITE.
+- 존재하지 않는 매물·작업·파일은 404.
 
-경로 표 (인증: - 없음 / 세션 = 로그인 필요 / 관리자)
-  GET    /api/health                              -    {ok:true}
-  POST   /api/auth/login                          -    {username,password} → {user} + 쿠키. 400 BAD_REQUEST, 401 INVALID_CREDENTIALS, 403 ACCOUNT_DISABLED, 429 RATE_LIMITED
-  GET    /api/auth/me                             세션  {user}
-  POST   /api/auth/logout                         세션  {ok:true} + 쿠키 삭제
-  POST   /api/auth/change-password                세션  {currentPassword,newPassword} → {user}
-  GET    /api/admin/users                         관리자 {users:[...]}
-  POST   /api/admin/users                         관리자 {username,displayName,password,role} → 201 {user} (임시 비밀번호)
-  PATCH  /api/admin/users/{id}                    관리자 {displayName?,role?,disabled?,password?} → {user}
-  DELETE /api/admin/users/{id}                    관리자 사용자와 그 파일 삭제 → {ok:true}
-  GET    /api/settings/ai                         세션  PublicAiSettings (관리자에게만 compat)
-  PUT    /api/settings/ai                         세션  {enabled?,provider?,model?} → PublicAiSettings
-  PUT    /api/settings/ai/keys/{provider}         세션  {apiKey} 암호화 저장 → PublicAiSettings (키는 어디에도 돌려주지 않음)
-  DELETE /api/settings/ai/keys/{provider}         세션  키 삭제 → PublicAiSettings
-  PUT    /api/settings/ai/compat                  관리자 OpenAI 호환 API {baseUrl,label?,jsonMode?,defaultModel?} → PublicAiSettings
-  POST   /api/settings/ai/consent                 세션  {provider,kind?:'photo'|'text'} 외부 전송 확인 → PublicAiSettings
-  POST   /api/settings/ai/test                    세션  연결 테스트(테스트 이미지 1장) → ConnectionState
-  GET    /api/youtube/status                      세션  YoutubeStatus
-  POST   /api/youtube/connect                     세션  {url} (Google 동의 화면 주소)
-  POST   /api/youtube/disconnect                  세션  {ok:true}
-  GET    /api/youtube/callback?code&state         세션  OAuth 콜백 → 302 {youtube_return_path}?youtube=connected | error&reason=...
-  POST   /api/intake/analyze                      세션  {text} 매물 메모 → {preview, provider, model, analyzedAt} (저장 안 함)
-  GET    /api/music                               세션  {tracks:[{id,label}]}
-  GET    /api/narration/voices                    세션  {voices:[VoiceInfo], openaiConsent}
-  POST   /api/narration/consent                   세션  {provider:'openai'} → {openaiConsent:true}
-  GET    /api/samples                             세션  샘플 파일 이름 목록
-  GET    /api/projects[?status=]                  세션  {projects:[ProjectSummary], counts}
-  POST   /api/projects                            세션  {sample?|intake?} → 201 {id,project,workflowStatus,updatedAt}
-  GET    /api/projects/{id}                       세션  {id,project,workflowStatus,updatedAt}
-  PUT    /api/projects/{id}                       세션  프로젝트 JSON 저장 → {project,approvalInvalidated,summary}
-  PATCH  /api/projects/{id}/status                세션  {status} → {summary}
-  DELETE /api/projects/{id}                       세션  영구 삭제(삭제 상태만) → {ok:true}. 409 NOT_DELETED / YOUTUBE_LIVE
-  POST   /api/projects/{id}/photos                세션  본문=이미지 바이트(JPG/PNG, 25MB) → {photoId,src,width?,height?,sha256}
-  POST   /api/projects/{id}/photos/{photoId}/caption 세션 {imageVersion?} AI 자막 초안 → {ok,draft,request} | {ok:false,discarded,reason}
-  POST   /api/projects/{id}/render                세션  {mode:'review'|'publish'} → 202 {jobId}. 422 EXPORT_BLOCKED(+blockingErrors,warnings), 429 TOO_MANY_JOBS
-  POST   /api/projects/{id}/narration             세션  {voice} 장면별 음성 클립 생성·저장 → {narration,scenes}
-  GET    /api/projects/{id}/youtube               세션  YoutubeProjectState (게시 가능 여부·사유·제목/설명)
-  POST   /api/projects/{id}/youtube/upload        세션  {confirm:true} → 202 {upload}. 422 UPLOAD_BLOCKED(+blockers)
-  POST   /api/projects/{id}/youtube/{uploadId}/private 세션 → {upload}
-  DELETE /api/projects/{id}/youtube/{uploadId}    세션  YouTube 에서 영상 삭제 → {upload}
-  GET    /api/jobs/{jobId}                        세션  {id,status,progress,mode,file?,error?}
-  GET|HEAD /api/media/{name}                      세션  내 업로드 사진·음성 (Range 지원)
-  GET|HEAD /api/out/{name}                        세션  내 렌더 결과 MP4 (Range 지원)
-  GET|HEAD /sample-media/{name}, /music/{name}    -    저장소에 포함된 샘플 사진·배경 음악 (public/)
-  GET|HEAD /local-media/{name}                    세션  data/local-media 의 개발용 파일 (업로드 사진은 /api/media 로만 제공)
-그 밖의 /api/ 경로는 세션 확인 뒤 404 NOT_FOUND.
+경로 표
+  GET    /api/health                              {ok:true}
+  GET    /api/settings/ai                         PublicAiSettings
+  PUT    /api/settings/ai                         {enabled?,provider?,model?} → PublicAiSettings
+  PUT    /api/settings/ai/keys/{provider}         {apiKey} 암호화 저장 → PublicAiSettings (키는 어디에도 돌려주지 않음)
+  DELETE /api/settings/ai/keys/{provider}         키 삭제 → PublicAiSettings
+  PUT    /api/settings/ai/compat                  OpenAI 호환 API {baseUrl,label?,jsonMode?,defaultModel?} → PublicAiSettings
+  POST   /api/settings/ai/consent                 {provider,kind?:'photo'|'text'} 외부 전송 확인 → PublicAiSettings
+  POST   /api/settings/ai/test                    연결 테스트(테스트 이미지 1장) → ConnectionState
+  GET    /api/youtube/status                      YoutubeStatus
+  POST   /api/youtube/connect                     {url} (Google 동의 화면 주소)
+  POST   /api/youtube/disconnect                  {ok:true}
+  GET    /api/youtube/callback?code&state         OAuth 콜백 → 302 {youtube_return_path}?youtube=connected | error&reason=... (state 는 무작위·1회용·10분 만료)
+  POST   /api/intake/analyze                      {text} 매물 메모 → {preview, provider, model, analyzedAt} (저장 안 함)
+  GET    /api/music                               {tracks:[{id,label}]}
+  GET    /api/narration/voices                    {voices:[VoiceInfo], openaiConsent}
+  POST   /api/narration/consent                   {provider:'openai'} → {openaiConsent:true}
+  GET    /api/samples                             샘플 파일 이름 목록
+  GET    /api/projects[?status=]                  {projects:[ProjectSummary], counts}
+  POST   /api/projects                            {sample?|intake?} → 201 {id,project,workflowStatus,updatedAt}
+  GET    /api/projects/{id}                       {id,project,workflowStatus,updatedAt}
+  PUT    /api/projects/{id}                       프로젝트 JSON 저장 → {project,approvalInvalidated,summary}
+  PATCH  /api/projects/{id}/status                {status} → {summary}
+  DELETE /api/projects/{id}                       영구 삭제(삭제 상태만) → {ok:true}. 409 NOT_DELETED / YOUTUBE_LIVE
+  POST   /api/projects/{id}/photos                본문=이미지 바이트(JPG/PNG, 25MB) → {photoId,src,width?,height?,sha256}
+  POST   /api/projects/{id}/photos/{photoId}/caption {imageVersion?} AI 자막 초안 → {ok,draft,request} | {ok:false,discarded,reason}
+  POST   /api/projects/{id}/render                {mode:'review'|'publish'} → 202 {jobId}. 422 EXPORT_BLOCKED(+blockingErrors,warnings), 429 TOO_MANY_JOBS
+  POST   /api/projects/{id}/narration             {voice} 장면별 음성 클립 생성·저장 → {narration,scenes}
+  GET    /api/projects/{id}/youtube               YoutubeProjectState (게시 가능 여부·사유·제목/설명)
+  POST   /api/projects/{id}/youtube/upload        {confirm:true} → 202 {upload}. 422 UPLOAD_BLOCKED(+blockers)
+  POST   /api/projects/{id}/youtube/{uploadId}/private → {upload}
+  DELETE /api/projects/{id}/youtube/{uploadId}    YouTube 에서 영상 삭제 → {upload}
+  GET    /api/jobs/{jobId}                        {id,status,progress,mode,file?,error?}
+  GET|HEAD /api/media/{name}                      업로드 사진·음성 (Range 지원)
+  GET|HEAD /api/out/{name}                        렌더 결과 MP4 (Range 지원)
+  GET|HEAD /sample-media/{name}, /music/{name}    저장소에 포함된 샘플 사진·배경 음악 (public/)
+  GET|HEAD /local-media/{name}                    data/local-media 의 개발용 파일 (업로드 사진은 /api/media 로만 제공)
+그 밖의 /api/ 경로는 404 NOT_FOUND.
 
-TypeScript 판과의 차이: 빌드된 화면(dist/app) 정적 제공은 없다(화면은 NiceGUI 가 같은 서버에 붙는다. main.run 의 mount_ui 참고).
+화면(/ → /listings, /projects/{id}, /settings)은 NiceGUI 가 같은 서버에 붙는다(main.run 의 mount_ui 참고).
 """
 
 import asyncio
@@ -73,31 +67,22 @@ from urllib.parse import quote
 from fastapi import Depends, FastAPI, Request
 from starlette.responses import Response, StreamingResponse
 
-from realestate.lib.app_types import SessionUser
+from realestate.lib.app_types import LOCAL_USER, LocalUser
 from realestate.lib.export_guard import ExportBlockedError
-from realestate.lib.jsutil import js_len, to_iso_string
+from realestate.lib.jsutil import to_iso_string
 from realestate.lib.media import media_mime
 from realestate.lib.schema import MUSIC_FILE_PATTERN
 from realestate.server.ai.http import url_host
 from realestate.server.ai.openai_compat import validate_compat_input
 from realestate.server.ai.service import GenerateResult, error_body
-from realestate.server.auth import AuthError
 from realestate.server.context import AppConfig, AppContext
 from realestate.server.http import (
     HttpError,
     api_error,
-    auth_error_response,
-    clear_cookie,
     install_http,
     read_body,
     read_json,
-    request_ip,
-    require_admin,
-    require_session_user,
-    require_user,
     send,
-    session_cookie,
-    session_token,
 )
 from realestate.server.projects import MAX_PHOTO_BYTES, MAX_PROJECT_BYTES, ProjectRecord, js_string
 from realestate.server.render_jobs import blocked_body
@@ -118,9 +103,13 @@ _MIME = {
 }
 _CHUNK = 256 * 1024
 
-UserDep = Annotated[SessionUser, Depends(require_user)]
-SessionDep = Annotated[SessionUser, Depends(require_session_user)]
-AdminDep = Annotated[SessionUser, Depends(require_admin)]
+
+def local_user() -> LocalUser:
+    """모든 요청의 사용자: 이 PC 의 단 하나뿐인 로컬 사용자(관리자 권한)"""
+    return LOCAL_USER
+
+
+UserDep = Annotated[LocalUser, Depends(local_user)]
 
 
 # ---------- 파일 제공 ----------
@@ -200,29 +189,27 @@ def _yt_error_response(e: YoutubeError) -> Response:
 def create_app(cfg: AppConfig) -> FastAPI:
     """API 서버 앱을 만든다 (TypeScript 판 createApp). 서비스는 app.state.ctx(AppContext) 로 꺼낼 수 있다.
 
-    설정 오류(운영에서 APP_ORIGIN·APP_SECRET 누락 등)는 여기서 ValueError / SecretConfigError 로 드러난다.
+    설정 오류(APP_SECRET 형식 등)는 여기서 SecretConfigError 로, 로그인이 있던 이전 버전의 DB 는 LegacyDatabaseError(ValueError)로 드러난다.
     """
     ctx = AppContext.create(cfg)
     log = ctx.log
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        purge = asyncio.create_task(ctx.purge_expired_sessions_loop())
         update_check = asyncio.create_task(ctx.updates.run_background())  # 주소가 없으면 바로 끝난다. 시작을 막지 않는다
         try:
             yield
         finally:
-            purge.cancel()
             update_check.cancel()
-            await asyncio.gather(purge, update_check, return_exceptions=True)
+            await asyncio.gather(update_check, return_exceptions=True)
             await ctx.aclose()
 
     app = FastAPI(title="real-estate", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.ctx = ctx
-    install_http(app, ctx.http_config, ctx.auth)
+    install_http(app, ctx.http_config)
 
     def owned(pid: str, user: UserDep) -> ProjectRecord:
-        """URL 의 매물 ID 가 내 매물인지 확인한다 (형식이 틀리거나 없거나 남의 것이면 같은 404)"""
+        """URL 의 매물 ID 가 있는 매물인지 확인한다 (형식이 틀리거나 없으면 같은 404)"""
         return ctx.store.require(user.id, pid)
 
     ProjDep = Annotated[ProjectRecord, Depends(owned)]
@@ -232,93 +219,7 @@ def create_app(cfg: AppConfig) -> FastAPI:
     async def health() -> Response:
         return send(200, {"ok": True})
 
-    # ---------- 로그인 ----------
-    @app.post("/api/auth/login")
-    async def login(request: Request) -> Response:
-        body = await read_json(request, 10_000)
-        username, password = body.get("username"), body.get("password")
-        if not isinstance(username, str) or not isinstance(password, str) or js_len(username) > 64 or js_len(password) > 256:
-            return api_error(400, "BAD_REQUEST", "아이디와 비밀번호를 입력하세요")
-        ip = request_ip(request)
-        try:
-            user = await asyncio.to_thread(ctx.auth.authenticate, username, password, ip)
-        except AuthError as e:
-            log(f"[auth] 로그인 실패 code={e.code} ip={ip}")
-            return auth_error_response(e)
-        s = ctx.auth.create_session(user.id)
-        log(f"[auth] 로그인 user={user.id}")
-        return send(200, {"user": user.model_dump()}, {"set-cookie": session_cookie(s.token, s.expires_at, ctx.http_config)})
-
-    @app.get("/api/auth/me")
-    async def me(user: SessionDep) -> Response:
-        return send(200, {"user": user.model_dump()})
-
-    @app.post("/api/auth/logout")
-    async def logout(request: Request, _: SessionDep) -> Response:
-        ctx.auth.destroy_session(session_token(request))
-        return send(200, {"ok": True}, {"set-cookie": clear_cookie(ctx.http_config)})
-
-    @app.post("/api/auth/change-password")
-    async def change_password(request: Request, user: SessionDep) -> Response:
-        b = await read_json(request, 10_000)
-        try:
-            updated = await asyncio.to_thread(
-                ctx.auth.change_password,
-                user.id,
-                js_string(b.get("currentPassword")),
-                js_string(b.get("newPassword")),
-                session_token(request),
-            )
-        except AuthError as e:
-            return api_error(400 if e.status == 401 else e.status, e.code, e.message)
-        return send(200, {"user": updated.model_dump()})
-
-    # ---------- 관리자: 사용자 관리 ----------
-    @app.get("/api/admin/users")
-    async def admin_list(_: AdminDep) -> Response:
-        return send(200, {"users": [u.model_dump(exclude_none=True) for u in ctx.auth.list_users()]})
-
-    @app.post("/api/admin/users")
-    async def admin_create(request: Request, user: AdminDep) -> Response:
-        b = await read_json(request, 10_000)
-        created = await asyncio.to_thread(
-            ctx.auth.create_user,
-            js_string(b.get("username")),
-            js_string(b.get("displayName")),
-            js_string(b.get("password")),
-            "admin" if b.get("role") == "admin" else "user",
-            True,
-        )
-        log(f"[admin] 사용자 생성 actor={user.id} target={created.id} role={created.role}")
-        view = ctx.auth.admin_view(created.id)
-        return send(201, {"user": view.model_dump(exclude_none=True) if view else None})
-
-    @app.patch("/api/admin/users/{uid}")
-    async def admin_update(uid: str, request: Request, user: AdminDep) -> Response:
-        b = await read_json(request, 10_000)
-        patch: dict[str, Any] = {}
-        if isinstance(b.get("displayName"), str):
-            patch["display_name"] = b["displayName"]
-        if b.get("role") in ("admin", "user"):
-            patch["role"] = b["role"]
-        if isinstance(b.get("disabled"), bool):
-            patch["disabled"] = b["disabled"]
-        if isinstance(b.get("password"), str):
-            patch["password"] = b["password"]
-        updated = await asyncio.to_thread(lambda: ctx.auth.update_user(user.id, uid, **patch))
-        log(
-            f"[admin] 사용자 수정 actor={user.id} target={uid} fields={','.join(k if k != 'display_name' else 'displayName' for k in patch)}"
-        )
-        return send(200, {"user": updated.model_dump(exclude_none=True)})
-
-    @app.delete("/api/admin/users/{uid}")
-    async def admin_delete(uid: str, user: AdminDep) -> Response:
-        ctx.auth.delete_user(user.id, uid)
-        ctx.files.delete_user(uid)
-        log(f"[admin] 사용자 삭제 actor={user.id} target={uid}")
-        return send(200, {"ok": True})
-
-    # ---------- AI 설정 (사용자별) ----------
+    # ---------- AI 설정 ----------
     @app.get("/api/settings/ai")
     async def ai_get(user: UserDep) -> Response:
         try:
@@ -344,8 +245,8 @@ def create_app(cfg: AppConfig) -> FastAPI:
     async def ai_key(provider: str, request: Request, user: UserDep) -> Response:
         try:
             ai = ctx.ai_for(user)
-            # 일반 사용자의 레지스트리에는 OpenAI 호환 API 가 없으므로 그 공급자의 키는 관리자만 저장할 수 있다 (주소를 저장하기 전에도 키를 먼저 넣을 수 있게 관리자는 예외)
-            known = ai.registry.get(provider) is not None or (ai.is_admin and provider == "openai-compatible")
+            # OpenAI 호환 API 는 주소를 저장하기 전에도 키를 먼저 넣을 수 있게 예외로 허용한다
+            known = ai.registry.get(provider) is not None or provider == "openai-compatible"
             if not known:
                 return api_error(400, "UNKNOWN_PROVIDER", "선택할 수 없는 공급자입니다")
             deleting = request.method == "DELETE"
@@ -369,9 +270,7 @@ def create_app(cfg: AppConfig) -> FastAPI:
     async def ai_compat(request: Request, user: UserDep) -> Response:
         try:
             ai = ctx.ai_for(user)
-            if not ai.is_admin:
-                return api_error(403, "FORBIDDEN", "OpenAI 호환 API 는 관리자만 설정할 수 있습니다")
-            v = validate_compat_input(await read_json(request, 10_000), allow_loopback_http=not ctx.production)
+            v = validate_compat_input(await read_json(request, 10_000), allow_loopback_http=True)
             if not v.ok or v.config is None:
                 return api_error(400, "INVALID_COMPAT", v.message or "")
             ai.store.save_compat(v.config)
@@ -401,7 +300,7 @@ def create_app(cfg: AppConfig) -> FastAPI:
         except Exception as e:  # noqa: BLE001
             return _error_response(e)
 
-    # ---------- YouTube 채널 연결 (사용자별 OAuth) ----------
+    # ---------- YouTube 채널 연결 (OAuth) ----------
     @app.get("/api/youtube/status")
     async def yt_status(user: UserDep) -> Response:
         return send(200, ctx.youtube.status(user.id))
@@ -553,7 +452,7 @@ def create_app(cfg: AppConfig) -> FastAPI:
             return _error_response(e)
 
     # ---------- YouTube 게시 (승인된 게시용 렌더만, 항상 비공개) ----------
-    def yt_ctx(user: SessionUser, rec: ProjectRecord) -> YoutubeFileContext:
+    def yt_ctx(user: LocalUser, rec: ProjectRecord) -> YoutubeFileContext:
         return YoutubeFileContext(
             deleted=rec.workflowStatus == "deleted",
             file_exists=lambda f: ctx.files.has_out(user.id, f),
@@ -626,14 +525,12 @@ def create_app(cfg: AppConfig) -> FastAPI:
         return serve_public(request, f"music/{name}")
 
     @app.api_route("/local-media/{name}", methods=["GET", "HEAD"])
-    async def local_media(name: str, request: Request, _: UserDep) -> Response:
+    async def local_media(name: str, request: Request) -> Response:
         return serve_public(request, f"local-media/{name}")
 
-    # ---------- 그 밖의 /api/ 경로: 세션 확인 뒤 404 (가장 마지막에 등록) ----------
+    # ---------- 그 밖의 /api/ 경로: 404 (가장 마지막에 등록) ----------
     @app.api_route("/api/{rest:path}", methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
-    async def api_fallback(rest: str, user: UserDep) -> Response:
-        if rest.startswith("admin/") and user.role != "admin":
-            return api_error(403, "FORBIDDEN", "관리자만 사용할 수 있습니다")
+    async def api_fallback(rest: str) -> Response:
         return api_error(404, "NOT_FOUND", "찾을 수 없습니다")
 
     return app

@@ -1,14 +1,13 @@
 """업데이트 화면 조각: 위쪽 막대의 새 버전 안내와 설정 화면의 ‘프로그램 정보 / 업데이트’ 카드.
 
 업데이트는 항상 사용자가 [업데이트]를 눌러야 시작한다: 내려받기(진행률) → SHA-256·서명 검증 → 확인 대화상자 → 설치 프로그램 실행 후 종료.
-설치는 이 PC 의 모든 사용자에게 영향을 주므로 관리자만 시작할 수 있다.
+이 앱은 한 사람이 자기 PC 에서 쓰므로 누구에게나 [업데이트] 버튼이 보인다.
 """
 
 from __future__ import annotations
 
 from nicegui import ui
 
-from realestate.lib.app_types import SessionUser
 from realestate.ui import theme
 from realestate.ui.components import (
     alert,
@@ -22,7 +21,7 @@ from realestate.ui.components import (
     format_date_time,
     set_busy,
 )
-from realestate.ui.session import get_ctx, revalidate, toast
+from realestate.ui.session import get_ctx, toast
 from realestate.updater import UpdateError, UpdateInfo
 from realestate.version import __version__
 
@@ -44,8 +43,7 @@ def _show_notes(info: UpdateInfo) -> None:
 class _UpdateButton:
     """[업데이트] 버튼 + 내려받기 진행률. 눌렀을 때의 전체 과정을 맡는다."""
 
-    def __init__(self, user: SessionUser, marker: str, small: bool = False) -> None:
-        self.user = user
+    def __init__(self, marker: str, small: bool = False) -> None:
         self.btn = button("업데이트", icon="system_update_alt", on_click=self.run, marker=marker, small=small)
         self.bar = ui.linear_progress(value=0, show_value=False).props("rounded instant-feedback size=6px").classes("w-28")
         self.bar.set_visibility(False)
@@ -62,8 +60,6 @@ class _UpdateButton:
     async def run(self) -> None:
         ctx = get_ctx()
         svc = ctx.updates
-        if revalidate(self.user, admin=True) is None:
-            return
         info = svc.available
         if info is None:
             toast("설치할 새 버전이 없습니다", "info")
@@ -85,7 +81,7 @@ class _UpdateButton:
             title="업데이트를 설치할까요?",
             confirm_label="지금 설치",
         )
-        if not ok or revalidate(self.user, admin=True) is None:
+        if not ok:
             return
         try:
             await svc.install(path)
@@ -96,13 +92,12 @@ class _UpdateButton:
 
 
 @ui.refreshable
-def update_banner(user: SessionUser) -> None:
+def update_banner() -> None:
     """위쪽 막대의 ‘새 버전 x.y.z 이 있습니다 · 변경 내용 · [업데이트]’ (새 버전이 없거나 업데이트 기능이 꺼져 있으면 아무것도 그리지 않는다)"""
     svc = get_ctx().updates
     info = svc.available
     if not svc.enabled or info is None:
         return
-    is_admin = user.role == "admin"
     with (
         ui.row()
         .classes("shrink-0 flex-nowrap items-center gap-2 rounded-md bg-[#2256bb]/10 px-2.5 py-1 text-xs text-[#2256bb]")
@@ -115,16 +110,12 @@ def update_banner(user: SessionUser) -> None:
         ui.button("변경 내용", on_click=lambda: _show_notes(info)).props("flat dense no-caps color=primary").classes(
             "text-xs max-sm:hidden"
         ).mark("update-notes")
-        if is_admin:
-            _UpdateButton(user, "update-banner-install", small=True)
-        else:
-            ui.label("관리자에게 업데이트를 요청하세요").classes("whitespace-nowrap max-md:hidden")
+        _UpdateButton("update-banner-install", small=True)
 
 
-def update_card(user: SessionUser) -> None:
+def update_card() -> None:
     """설정 화면의 ‘프로그램 정보 / 업데이트’ 카드"""
     svc = get_ctx().updates
-    is_admin = user.role == "admin"
 
     async def check() -> None:
         set_busy(btn["check"], True)
@@ -174,11 +165,8 @@ def update_card(user: SessionUser) -> None:
                             for n in info.notes:
                                 with ui.element("li"):
                                     ui.label(n)
-                    if is_admin:
-                        with ui.row().classes("items-center gap-3 pt-1"):
-                            _UpdateButton(user, "update-install")
-                    else:
-                        ui.label("업데이트는 관리자만 시작할 수 있습니다.")
+                    with ui.row().classes("items-center gap-3 pt-1"):
+                        _UpdateButton("update-install")
             if svc.enabled:
                 with ui.row().classes("items-center gap-3"):
                     btn["check"] = button("지금 확인", icon="refresh", variant="outline", on_click=check, marker="update-check")
