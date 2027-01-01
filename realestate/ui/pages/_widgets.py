@@ -1,4 +1,4 @@
-"""편집·목록 화면 공용 위젯 (React 의 ui.tsx 에 해당). 카드·버튼·알림·배지는 realestate.ui.components 의 것을 쓰고, 여기에는 입력 묶음만 둔다."""
+﻿"""편집·목록 화면 공용 위젯 (React 의 ui.tsx 에 해당). 카드·버튼·알림·배지는 realestate.ui.components 의 것을 쓰고, 여기에는 입력 묶음만 둔다."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from nicegui import ui
 from realestate.ui import theme
 from realestate.ui.components import card, card_content, card_header
 from realestate.ui.pages.editor_state import EditorState
+from realestate.ui.scroll import run_keeping_scroll
 
 EMPTY = "__empty__"
 
@@ -54,11 +55,17 @@ def link(text: str, href: str, *, new_tab: bool = False) -> ui.link:
 
 
 @contextmanager
-def labeled(label: str, *, hint: str | None = None, wide: bool = False) -> Iterator[None]:
-    """라벨이 위에 있는 입력 묶음 (그리드 안에서 wide 면 한 줄 전체)"""
+def labeled(label: str, *, hint: str | None = None, wide: bool = False, required: bool = False) -> Iterator[ui.label | None]:
+    """라벨이 위에 있는 입력 묶음 (그리드 안에서 wide 면 한 줄 전체). required 이면 라벨 옆에 빨간 별표(*)를 붙이고 그 요소를 돌려준다."""
     with ui.column().classes("min-w-0 gap-1.5 w-full" + (" col-span-full" if wide else "")):
-        ui.label(label).classes(theme.LABEL)
-        yield
+        star = None
+        if required:
+            with ui.row().classes("items-baseline gap-1"):
+                ui.label(label).classes(theme.LABEL)
+                star = ui.label("*").classes("text-sm font-bold text-[#de2024]").props('aria-label="필수"')
+        else:
+            ui.label(label).classes(theme.LABEL)
+        yield star
         if hint:
             ui.label(hint).classes(theme.HINT)
 
@@ -81,7 +88,11 @@ def simple_table(headers: Sequence[str], rows: Sequence[Sequence[str]], *, empty
 
 
 class Binder:
-    """EditorState 의 경로에 입력 칸을 묶는다. rerender 는 탭 내용을 다시 그리는 함수 (보이는 칸이 달라지는 선택·체크에서만 부른다)."""
+    """EditorState 의 경로에 입력 칸을 묶는다.
+
+    선택·체크가 바뀌어도 탭 전체를 다시 그리지 않는다(다시 그리면 스크롤 위치를 잃는다). 보이는 칸이 달라지는 부분은 호출하는 쪽이
+    작은 refreshable 로 나누어 on_change 에서 그 부분만 다시 그린다. rerender 는 탭 전체가 꼭 필요한 드문 경우에만 쓰며 스크롤 위치를 지킨다.
+    """
 
     def __init__(self, state: EditorState, rerender: Callable[[], None] | None = None) -> None:
         self.state = state
@@ -89,7 +100,7 @@ class Binder:
 
     def _after(self, refresh: bool) -> None:
         if refresh and self.rerender:
-            self.rerender()
+            run_keeping_scroll(self.rerender)
 
     def text(
         self,
@@ -101,11 +112,12 @@ class Binder:
         wide: bool = False,
         empty_none: bool = False,
         refresh: bool = False,
+        required: bool = False,
     ) -> ui.input:
-        with labeled(label, hint=hint, wide=wide):
+        with labeled(label, hint=hint, wide=wide, required=required):
             inp = (
                 ui.input(value=self.state.get(path) or "", placeholder=placeholder)
-                .props(f'outlined dense aria-label="{label}"')
+                .props(f'outlined dense aria-label="{label}" data-field="{path}"')
                 .classes("w-full")
                 .mark(path)
             )
@@ -122,7 +134,7 @@ class Binder:
         with labeled(label, hint=hint):
             n = (
                 ui.number(value=self.state.get(path), step=step or 1, format=None)
-                .props(f'outlined dense aria-label="{label}"')
+                .props(f'outlined dense aria-label="{label}" data-field="{path}"')
                 .classes("w-full")
                 .mark(path)
             )
@@ -138,33 +150,64 @@ class Binder:
             n.on_value_change(changed)
         return n
 
-    def select(self, label: str, path: str, options: Sequence[tuple[str, str]], *, refresh: bool = True, wide: bool = False) -> ui.select:
-        """options 의 값 '' 는 ‘선택 안 함’(None)"""
+    def select(
+        self,
+        label: str,
+        path: str,
+        options: Sequence[tuple[str, str]],
+        *,
+        refresh: bool = False,
+        wide: bool = False,
+        required: bool = False,
+        on_change: Callable[[Any], None] | None = None,
+    ) -> ui.select:
+        """options 의 값 '' 는 ‘선택 안 함’(None). on_change(값) 은 상태를 바꾼 뒤 부른다. required 이면 돌려주는 select 의 star 속성이 별표 요소다."""
         opts = {(EMPTY if k == "" else k): lab for k, lab in options}
         cur = self.state.get(path)
-        with labeled(label, wide=wide):
+        with labeled(label, wide=wide, required=required) as star:
             sel = (
                 ui.select(opts, value=cur if cur in opts else EMPTY)
-                .props(f'outlined dense options-dense aria-label="{label}"')
+                .props(f'outlined dense options-dense aria-label="{label}" data-field="{path}"')
                 .classes("w-full")
                 .mark(path)
             )
+            sel.star = star  # type: ignore[attr-defined]
 
             def changed(e: Any) -> None:
-                self.state.update(path, None if e.value == EMPTY else e.value)
+                value = None if e.value == EMPTY else e.value
+                self.state.update(path, value)
+                if on_change:
+                    on_change(value)
                 self._after(refresh)
 
             sel.on_value_change(changed)
         return sel
 
-    def check(self, label: str, path: str, *, refresh: bool = False, disabled: bool = False) -> ui.checkbox:
-        cb = ui.checkbox(label, value=bool(self.state.get(path))).props("dense").classes("text-sm leading-snug").mark(path)
+    def check(
+        self,
+        label: str,
+        path: str,
+        *,
+        refresh: bool = False,
+        disabled: bool = False,
+        on_change: Callable[[bool], None] | None = None,
+    ) -> ui.checkbox:
+        cb = (
+            ui.checkbox(label, value=bool(self.state.get(path)))
+            .props(f'dense data-field="{path}"')
+            .classes("text-sm leading-snug")
+            .mark(path)
+        )
         if disabled:
             cb.disable()
 
         def changed(e: Any) -> None:
             self.state.update(path, bool(e.value))
+            if on_change:
+                on_change(bool(e.value))
             self._after(refresh)
 
         cb.on_value_change(changed)
         return cb
+
+

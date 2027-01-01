@@ -15,6 +15,7 @@ from realestate.ui import theme
 from realestate.ui.components import alert, badge, button, dialog_frame, format_date_time, set_busy
 from realestate.ui.pages._widgets import labeled, note, section
 from realestate.ui.pages.editor_state import EditorState
+from realestate.ui.scroll import refresh_keeping_scroll
 from realestate.ui.session import error_message, toast
 
 NONE_ID = "__none__"
@@ -119,7 +120,7 @@ def build_audio_section(state: EditorState) -> None:
 
                     def music_changed(e: Any) -> None:
                         state.update("audio.music.id", None if e.value == NONE_ID else e.value)
-                        view.refresh()
+                        slider.set_enabled(e.value != NONE_ID)
 
                     sel.on_value_change(music_changed)
                 pct = round(audio.music.volume * 100)
@@ -158,13 +159,26 @@ def build_audio_section(state: EditorState) -> None:
                         f'outlined dense options-dense aria-label="목소리" label="{"목소리를 선택하세요" if voices is not None else "불러오는 중…"}"'
                     ).classes("w-full").mark("audio.narration.voice")
                     vsel.set_enabled(voices is not None and not s["busy"])
-                    vsel.on_value_change(lambda e: (state.update("audio.narration.voice", e.value or ""), view.refresh()))
-                    if voice and voice.note:
-                        ui.label(voice.note).classes("text-xs " + (theme.MUTED if voice.available else "text-[#de2024]"))
-                    if narration.voice and voices is not None and voice is None:
-                        ui.label(f"저장된 목소리({narration.voice})를 지금은 쓸 수 없습니다. 다른 목소리를 고르세요.").classes(
-                            "text-xs text-[#de2024]"
-                        )
+
+                    @ui.refreshable
+                    def voice_note() -> None:
+                        cur_voice = state.project.audio.narration.voice
+                        v = voice_info()
+                        if v and v.note:
+                            ui.label(v.note).classes("text-xs " + (theme.MUTED if v.available else "text-[#de2024]"))
+                        if cur_voice and voices is not None and v is None:
+                            ui.label(f"저장된 목소리({cur_voice})를 지금은 쓸 수 없습니다. 다른 목소리를 고르세요.").classes(
+                                "text-xs text-[#de2024]"
+                            )
+
+                    def voice_changed(e: Any) -> None:
+                        state.update("audio.narration.voice", e.value or "")
+                        refresh_keeping_scroll(voice_note)
+                        v = voice_info()
+                        mk.set_enabled(v is not None and v.available and not s["busy"])
+
+                    vsel.on_value_change(voice_changed)
+                    voice_note()
                 with ui.row().classes("items-center gap-3"):
                     mk = button("음성 만드는 중…" if s["busy"] else "음성 만들기", icon="volume_up", on_click=on_make, marker="audio-make")
                     mk.set_enabled(voice is not None and voice.available and not s["busy"])

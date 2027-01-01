@@ -5,6 +5,7 @@ from typing import Any
 from realestate.lib.approval import create_approval
 from realestate.lib.export_guard import WATERMARK_REVIEW, WATERMARK_TEST, plan_render
 from realestate.lib.facts import detail_rows
+from realestate.lib.property import move_in_missing
 from realestate.lib.samples import asking_row, sample_project
 from realestate.lib.schema import (
     BrokerageRequest,
@@ -15,6 +16,7 @@ from realestate.lib.schema import (
     MaintenanceFee,
     MaintenanceItem,
     MoveIn,
+    OtherTerm,
     Parking,
     PhotoRights,
     Project,
@@ -124,6 +126,41 @@ class TestRequiredItems:
     def test_brokerage_request_and_status_must_be_confirmed(self):
         p = edit(sample_project(), brokerageRequest=BrokerageRequest(confirmed=False, evidenceNote=""), status="UNKNOWN")
         assert {"NO_BROKERAGE_REQUEST", "STATUS_UNCONFIRMED"} <= set(codes(p))
+
+    def test_move_in_is_required_and_its_issue_links_to_the_field(self):
+        p = edit(sample_project(), moveIn=MoveIn(type="UNKNOWN"))
+        issue = next(e for e in validate_listing_for_export(p).blockingErrors if e.code == "MOVE_IN_UNKNOWN")
+        assert issue.field == "listing.moveIn"
+        assert move_in_missing(p.listing) is True
+        assert move_in_missing(edit(sample_project(), moveIn=MoveIn(type="DATE", date=None)).listing) is True
+        assert move_in_missing(edit(sample_project(), moveIn=MoveIn(type="NEGOTIABLE_PERIOD", period="초순")).listing) is True
+        assert move_in_missing(edit(sample_project(), moveIn=MoveIn(type="DATE", date="2027-03-01")).listing) is False
+        assert move_in_missing(edit(sample_project(), moveIn=MoveIn(type="IMMEDIATE", immediateConfirmed=True)).listing) is False
+        # 입주가능일을 요구하지 않는 유형(토지)은 필수가 아니다
+        assert move_in_missing(edit(sample_project(), propertyType="LAND", moveIn=MoveIn(type="UNKNOWN")).listing) is False
+
+    def test_other_price_terms_need_amounts_and_notes_are_scanned_for_forbidden_phrases(self):
+        ok = edit(sample_project(), otherTerms=[OtherTerm(kind="JEONSE", depositManwon=45000)], priceNegotiable=True)
+        assert "OTHER_TERM_INVALID" not in codes(ok)
+        assert "PRICE_TERMS_REVIEW" in {w.code for w in validate_listing_for_export(ok).warnings}
+        bad = edit(
+            sample_project(),
+            otherTerms=[
+                OtherTerm(kind="MONTHLY_RENT", depositManwon=1000),
+                OtherTerm(kind="SALE"),
+                OtherTerm(kind="OTHER", note=" "),
+                OtherTerm(kind="YEARLY_RENT", priceManwon=1200, note="주변 최저가"),
+            ],
+        )
+        errors = validate_listing_for_export(bad).blockingErrors
+        assert [e.code for e in errors].count("OTHER_TERM_INVALID") == 3
+        assert any(e.code == "SUPERIORITY_CLAIM" and e.field == "listing.otherTerms.3.note" for e in errors)
+
+    def test_empty_other_terms_and_false_negotiable_are_stored_as_unset(self):
+        listing = sample_project().listing.model_copy(update={"otherTerms": [], "priceNegotiable": False})
+        revalidated = type(listing).model_validate(listing.model_dump())
+        assert revalidated.otherTerms is None and revalidated.priceNegotiable is None
+        assert "otherTerms" not in sample_project().to_json_dict()["listing"]
 
     def test_office_required_fields(self):
         base = sample_project()

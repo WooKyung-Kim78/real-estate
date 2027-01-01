@@ -19,6 +19,7 @@ from realestate.ui.pages._widgets import Binder, labeled, note, section, warn_te
 from realestate.ui.pages.editor_audio import build_audio_section
 from realestate.ui.pages.editor_state import EditorState
 from realestate.ui.preview import FramePlayer, PreviewEngine
+from realestate.ui.scroll import run_keeping_scroll
 
 
 def build_preview_tab(state: EditorState, rerender: Callable[[], None]) -> None:
@@ -49,8 +50,7 @@ def build_preview_tab(state: EditorState, rerender: Callable[[], None]) -> None:
                         warn_text(f"{'실거래' if o.id == 'REPORTED' else '호가'} 카드 생략: {o.message}")
 
             def font_changed() -> None:
-                player.refresh_plan()
-                info.refresh()
+                run_keeping_scroll(lambda: (player.refresh_plan(), info.refresh()))
 
             Binder(state).select("영상 글씨체", "videoFont", [(o.id, o.label) for o in FONT_OPTIONS], refresh=False).on_value_change(
                 lambda _: font_changed()
@@ -73,9 +73,7 @@ def build_preview_tab(state: EditorState, rerender: Callable[[], None]) -> None:
                 if ps["mode"] == m:
                     return
                 ps["mode"] = m
-                mode_buttons.refresh()
-                player.refresh_plan()
-                info.refresh()
+                run_keeping_scroll(lambda: (mode_buttons.refresh(), player.refresh_plan(), info.refresh()))
 
             mode_buttons()
             player.build()

@@ -1,6 +1,6 @@
 """매물 메모(자유 텍스트) → 기초 데이터 초안. 모델은 원문에서 값을 뽑기만 하고, 단위 환산·금액 검산·근거 확인은 이 모듈이 코드로 다시 한다.
 
-결과는 항상 ‘초안’이다. 사용자가 항목별로 확인해 체크한 것만 새 매물에 들어가며, 법정 표시·승인·중개의뢰 확인은 사람이 직접 한다.
+결과는 항상 ‘초안’이다. 사용자가 항목별로 확인해 체크한 것만 새 매물에 들어가며, 법정 표시·승인은 사람이 직접 한다 (중개의뢰 확인·거래 가능 상태는 새 매물의 기본값으로 별도 기록된다).
 """
 
 from __future__ import annotations
@@ -14,10 +14,11 @@ from typing import Any, Literal, NamedTuple
 
 from pydantic import BaseModel, ValidationError, model_validator
 
+from ..facts import OTHER_TERM_LABEL, other_term_text
 from ..format import DEAL_LABEL
 from ..jsutil import JS_SPACE, js_len, js_mod, js_number, js_regex, js_round, js_slice, js_trim, to_locale_string
 from ..property import PROPERTY_LABEL
-from ..schema import Intake, Listing, Num, Project
+from ..schema import Intake, Listing, Num, OtherTerm, Project
 from .types import SPACE_LABELS, StructuredTask
 
 INTAKE_TEXT_MAX = 3000
@@ -518,6 +519,7 @@ INTAKE_PATHS: tuple[str, ...] = (
     "listing.jeonseDepositManwon",
     "listing.monthlyDepositManwon",
     "listing.monthlyRentManwon",
+    "listing.otherTerms",
     "listing.rooms",
     "listing.bathrooms",
     "listing.parking",
@@ -680,7 +682,7 @@ def build_intake_preview(raw: IntakeResult, source_text: str, *, contacts_redact
             notes.append(f"다른 거래 조건: {o.text}")
     if len(supported) > 1:
         warnings.append(
-            "거래 조건이 여러 개입니다. 한 매물에는 하나의 거래 형태만 입력할 수 있어 첫 번째 조건만 제안하고 나머지는 메모로 남겼습니다."
+            "거래 조건이 여러 개입니다. 한 매물에는 하나의 거래 형태만 입력할 수 있어 첫 번째 조건을 대표로 제안하고, 나머지는 ‘다른 금액 조건’(영상·설명란에 함께 표시)으로 제안합니다."
         )
     if primary is None:
         warnings.append("매매·전세·월세 조건을 찾지 못했습니다. 거래 형태와 금액을 직접 입력하세요.")
@@ -727,6 +729,41 @@ def build_intake_preview(raw: IntakeResult, source_text: str, *, contacts_redact
         if primary.kind == "MONTHLY_RENT":
             amt("월세 보증금", "listing.monthlyDepositManwon", primary.depositManwon)
             amt("월 차임", "listing.monthlyRentManwon", primary.monthlyRentManwon)
+
+    # 대표 조건 외의 거래 조건(전세·연세·렌트 등)은 ‘다른 금액 조건’으로 제안한다. 금액은 원문과 대조되고, 대조하지 못하거나 원문 그대로 옮기는 항목이 있으면 기본 해제한다
+    others = [o for o in raw.offers if o is not primary and js_trim(o.text)][:5]
+    if others:
+        terms: list[OtherTerm] = []
+        verified = True
+        for o in others:
+            cands_o = extract_amounts_manwon(o.text)
+            need = {"SALE": [o.priceManwon], "JEONSE": [o.depositManwon], "MONTHLY_RENT": [o.depositManwon, o.monthlyRentManwon]}.get(
+                o.kind
+            )
+            if need and all(v is not None and math.isfinite(v) and 0 < v < 10_000_000 and v in cands_o for v in need):
+                terms.append(
+                    OtherTerm(
+                        kind=o.kind,  # type: ignore[arg-type]
+                        priceManwon=o.priceManwon if o.kind == "SALE" else None,
+                        depositManwon=o.depositManwon if o.kind in ("JEONSE", "MONTHLY_RENT") else None,
+                        monthlyRentManwon=o.monthlyRentManwon if o.kind == "MONTHLY_RENT" else None,
+                    )
+                )
+            else:
+                verified = False
+                terms.append(OtherTerm(kind="OTHER", note=js_slice(js_trim(o.text), 0, 60)))
+        add(
+            path="listing.otherTerms",
+            label="다른 금액 조건",
+            value=[t.model_dump(mode="json", exclude_none=True) for t in terms],
+            display=" · ".join(f"{OTHER_TERM_LABEL[t.kind]} {other_term_text(t)}" for t in terms),
+            basis="explicit",
+            evidence=" / ".join(o.text for o in others),
+            review=None
+            if verified
+            else "금액을 메모 숫자와 대조하지 못한 조건은 메모 원문을 그대로 옮깁니다. 영상·설명란에 그대로 표시되니 확인하세요",
+            defaultChecked=verified,
+        )
 
     if _int_ok(raw.rooms, 20):
         add(

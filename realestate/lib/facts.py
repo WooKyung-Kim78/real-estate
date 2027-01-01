@@ -7,7 +7,7 @@ from typing import NamedTuple
 from .format import DEAL_LABEL, format_area, format_date_ko, format_krw, format_manwon
 from .jsutil import js_number, js_number_text, js_trim
 from .property import area_word, direction_basis_label, profile_of
-from .schema import Listing, Project
+from .schema import Listing, OtherTerm, Project
 
 FactRow = tuple[str, str]
 
@@ -66,8 +66,12 @@ def maintenance_text(listing: Listing) -> MaintenanceText:
     if m.status == "NONE":
         return MaintenanceText("없음")
     total = f"월 {format_krw(m.monthlyKrw)}{' (정액)' if m.isFixed else ' (월평균)'}"
-    items = " · ".join(f"{i.name} {format_krw(i.amountKrw)}" for i in m.items) if m.items else (m.includedItemsNote or None)
-    return MaintenanceText(total, items)
+    lines: list[str] = []
+    if m.items:
+        lines.append(" · ".join(f"{i.name} {format_krw(i.amountKrw)}" for i in m.items))
+    if m.includedItemsNote and js_trim(m.includedItemsNote):
+        lines.append(("포함 비목: " if m.items else "") + js_trim(m.includedItemsNote))
+    return MaintenanceText(total, "\n".join(lines) or None)
 
 
 def parking_text(listing: Listing) -> str:
@@ -90,6 +94,35 @@ def price_rows(listing: Listing) -> list[FactRow]:
     return [("보증금", format_manwon(listing.monthlyDepositManwon)), ("월 차임", format_manwon(listing.monthlyRentManwon))]
 
 
+OTHER_TERM_LABEL: dict[str, str] = {"SALE": "매매", "JEONSE": "전세", "MONTHLY_RENT": "월세", "YEARLY_RENT": "연세", "OTHER": "기타"}
+
+
+def other_term_text(t: OtherTerm) -> str:
+    """다른 금액 조건 한 줄 (값이 없으면 ‘확인 불가’, 0원으로 바꾸지 않는다)"""
+    if t.kind == "SALE":
+        return f"매매가 {format_manwon(t.priceManwon)}"
+    if t.kind == "JEONSE":
+        return f"보증금 {format_manwon(t.depositManwon)}"
+    if t.kind == "MONTHLY_RENT":
+        return f"보증금 {format_manwon(t.depositManwon)} / 월 차임 {format_manwon(t.monthlyRentManwon)}"
+    if t.kind == "YEARLY_RENT":
+        return f"연세 {format_manwon(t.priceManwon)}"
+    return js_trim(t.note) or "확인 불가"
+
+
+def extra_price_rows(listing: Listing) -> list[FactRow]:
+    """대표 거래 형태의 금액 외에 함께 보여 줄 금액 조건: 가격 조정(협의) 가능, 다른 거래 형태의 조건"""
+    rows: list[FactRow] = []
+    if listing.priceNegotiable:
+        rows.append(("가격 조정", "협의 가능"))
+    terms = listing.otherTerms or []
+    for i, t in enumerate(terms, 1):
+        label = f"다른 조건{f' {i}' if len(terms) > 1 else ''} · {OTHER_TERM_LABEL[t.kind]}"
+        note = js_trim(t.note)
+        rows.append((label, other_term_text(t) + (f"\n{note}" if note and t.kind != "OTHER" else "")))
+    return rows
+
+
 def registry_notices(listing: Listing) -> list[str]:
     n: list[str] = []
     if listing.buildingRegistry.violationBuilding == "YES":
@@ -103,7 +136,7 @@ def condition_rows(listing: Listing) -> list[FactRow]:
     mt = maintenance_text(listing)
     prof = profile_of(listing.propertyType)
     show_fee = prof.maintenance or listing.maintenanceFee.status != "UNKNOWN"
-    rows: list[FactRow] = [("거래 형태", DEAL_LABEL[listing.dealType]), *price_rows(listing)]
+    rows: list[FactRow] = [("거래 형태", DEAL_LABEL[listing.dealType]), *price_rows(listing), *extra_price_rows(listing)]
     if show_fee:
         rows.append(("관리비", mt.total + (f"\n{mt.items}" if mt.items else "")))
     if prof.moveIn or listing.moveIn.type != "UNKNOWN":

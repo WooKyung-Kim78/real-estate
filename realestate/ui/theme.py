@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from nicegui import ui
 
+from realestate.ui.scroll import HEAD_JS
+
 PRIMARY = "#2256bb"
 FOREGROUND = "#131922"
 MUTED_FG = "#5c646f"
@@ -41,6 +43,8 @@ body {{
 .re-nav-link:hover {{ background: #e2e8f2; color: #182846; }}
 .re-nav-link.active {{ background: #e2e8f2; color: #182846; }}
 .re-nav-link .q-icon {{ font-size: 1.1rem; }}
+.re-flash {{ outline: 3px solid #de2024; outline-offset: 3px; border-radius: 0.5rem; transition: outline-color 0.3s; }}
+.q-field--outlined.re-required .q-field__control:before {{ border-color: #de2024; }}
 @media (prefers-reduced-motion: reduce) {{ * {{ animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }} }}
 """
 
@@ -62,3 +66,4 @@ def apply_theme() -> None:
         primary=PRIMARY, secondary="#eff2f5", accent="#ecf0f8", positive="#007e46", negative="#de2024", info=PRIMARY, warning="#b07100"
     )
     ui.add_css(_CSS + _responsive_display_css())
+    ui.add_head_html(HEAD_JS)

@@ -36,10 +36,8 @@ class SendEligibility:
     reason: str | None = None
 
 
-def ai_send_eligibility(photo: Photo) -> SendEligibility:
-    """외부 전송 가능 여부: 개인정보 검토가 끝났고 사용자가 전송을 허용한 사진만."""
-    if not photo.ai.sendAllowed:
-        return SendEligibility(False, reason="이 사진의 외부 전송을 허용하지 않았습니다")
+def ai_privacy_eligibility(photo: Photo) -> SendEligibility:
+    """개인정보 조건만 본 외부 전송 가능 여부: 검토가 끝난 사진(또는 노출이 있으면 검토한 가린 사본). 사용자의 전송 동의(sendAllowed)는 보지 않는다."""
     c = photo.privacy.checked
     all_checked = c.faces and c.mail and c.vehiclePlate and c.doorLock
     if photo.privacy.status == "CLEARED" and all_checked:
@@ -49,6 +47,13 @@ def ai_send_eligibility(photo: Photo) -> SendEligibility:
             return SendEligibility(True, source="masked", src=photo.ai.maskedSrc)
         return SendEligibility(False, reason="개인정보 노출이 있는 사진은 가린 사본을 올리고 검토해야 전송할 수 있습니다")
     return SendEligibility(False, reason="개인정보 검토가 끝나지 않았습니다")
+
+
+def ai_send_eligibility(photo: Photo) -> SendEligibility:
+    """외부 전송 가능 여부: 개인정보 검토가 끝났고 사용자가 전송을 허용한 사진만. 서버는 이 검사를 항상 다시 한다."""
+    if not photo.ai.sendAllowed:
+        return SendEligibility(False, reason="이 사진의 외부 전송을 허용하지 않았습니다")
+    return ai_privacy_eligibility(photo)
 
 
 def _reject_constant(name: str) -> Any:
@@ -145,6 +150,22 @@ def _with_ai(x: Photo, **update: Any) -> Photo:
     return x.model_copy(update={"ai": x.ai.model_copy(update=update)})
 
 
+def allow_photo_send(project: Project, photo_ids: list[str]) -> Project:
+    """사용자가 ‘전송 동의하고 분석’ 창에서 확인한 사진에 전송 허용(sendAllowed)을 기록한다.
+
+    개인정보 조건(ai_privacy_eligibility)을 충족하지 못한 사진은 허용하지 않는다 — 동의 창은 개인정보 검토를 대신하지 않는다.
+    """
+    ids = set(photo_ids)
+    return project.model_copy(
+        update={
+            "photos": [
+                _with_ai(x, sendAllowed=True) if x.photoId in ids and not x.ai.sendAllowed and ai_privacy_eligibility(x).ok else x
+                for x in project.photos
+            ]
+        }
+    )
+
+
 @dataclass
 class DraftApplyResult:
     project: Project
@@ -234,15 +255,19 @@ class BatchTargets(NamedTuple):
     skipped: list[SkippedPhoto]
 
 
-def select_batch_targets(photos: list[Photo], max_count: int = 10) -> BatchTargets:
-    """일괄 분석 대상: 외부 전송 조건을 충족하고, 초안이 없으며, (자막·설명이 없거나 공간 라벨이 정해지지 않은) 사진 (최대 max_count 장)"""
+def select_batch_targets(photos: list[Photo], max_count: int = 10, *, consent_pending: bool = False) -> BatchTargets:
+    """일괄 분석 대상: 외부 전송 조건을 충족하고, 초안이 없으며, (자막·설명이 없거나 공간 라벨이 정해지지 않은) 사진 (최대 max_count 장).
+
+    consent_pending 이면 사용자의 전송 동의(sendAllowed)는 곧 받을 것으로 보고 개인정보 조건만 본다 (동의 창에서 확인을 받은 뒤 sendAllowed 를 켠다).
+    """
+    check = ai_privacy_eligibility if consent_pending else ai_send_eligibility
     ids: list[str] = []
     skipped: list[SkippedPhoto] = []
     for p in sorted(photos, key=lambda x: x.order):
         has_text = bool(js_trim(p.caption) or js_trim(p.description))
         if p.ai.draft or (has_text and p.spaceLabel != "기타 실내"):
             continue
-        e = ai_send_eligibility(p)
+        e = check(p)
         if not e.ok:
             skipped.append(SkippedPhoto(p.photoId, e.reason or ""))
         elif len(ids) < max_count:

@@ -275,6 +275,28 @@ class TestApplyToProject:
         assert apply([{"path": "listing.brokerageRequest", "value": {"confirmed": True}}])
         assert "값이 올바르지 않습니다" in (apply([{"path": "listing.rooms", "value": "many"}]) or "")
 
+    def test_other_offers_become_other_price_terms_that_apply_to_the_listing(self) -> None:
+        """월세 대표 조건 외의 전세 조건은 메모에만 남지 않고 ‘다른 금액 조건’으로 제안·적용된다 (금액이 원문과 맞을 때만 기본 체크)"""
+        jeonse = {"kind": "JEONSE", "text": "전세 4억5천", "priceManwon": None, "depositManwon": 45000, "monthlyRentManwon": None}
+        monthly = {"kind": "MONTHLY_RENT", "text": "(월세: 보증금2억/1200)", "priceManwon": None, "depositManwon": 20000, "monthlyRentManwon": 1200}
+        p = build_intake_preview(raw(offers=[monthly, jeonse]), NOTE)
+        f = field(p, "listing.otherTerms")
+        assert (f.defaultChecked, f.review) == (True, None)
+        assert f.value == [{"kind": "JEONSE", "depositManwon": 45000, "note": ""}]
+        assert "전세 보증금 4억 5,000만원" in f.display
+        assert field(p, "listing.monthlyDepositManwon").value == 20000  # 대표 조건은 그대로
+        r = apply_intake_to_project(self.blank(), IntakeApplyInput(fields=[{"path": f.path, "value": f.value}], photoFacts=[], meta=self.meta))
+        assert r.project is not None and r.project.listing.otherTerms is not None
+        assert [(t.kind, t.depositManwon) for t in r.project.listing.otherTerms] == [("JEONSE", 45000)]
+
+    def test_unverifiable_other_offer_is_copied_as_text_and_unchecked(self) -> None:
+        f = field(build_intake_preview(raw(), NOTE), "listing.otherTerms")  # 기본 응답의 ‘렌트가능’ 조건(OTHER)
+        assert f.defaultChecked is False and "원문" in (f.review or "")
+        assert f.value == [{"kind": "OTHER", "note": "( 렌트가능)3천3백/1200년 2년선납"}]
+        wrong = {"kind": "JEONSE", "text": "전세 4억5천", "priceManwon": None, "depositManwon": 4500, "monthlyRentManwon": None}
+        f2 = field(build_intake_preview(raw(offers=[raw().offers[1].model_dump(), wrong]), NOTE), "listing.otherTerms")
+        assert f2.defaultChecked is False and f2.value[0]["kind"] == "OTHER"
+
 
 def _sendable(p: Photo) -> Photo:
     return p.model_copy(

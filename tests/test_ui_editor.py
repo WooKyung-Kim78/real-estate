@@ -6,6 +6,7 @@ import asyncio
 import io
 import json
 from collections.abc import AsyncIterator
+from datetime import date
 
 import pytest
 from nicegui import ui
@@ -150,6 +151,131 @@ def _png() -> bytes:
     return buf.getvalue()
 
 
+async def test_new_blank_listing_is_request_confirmed_and_available_today(user: User, env: _ui_env.UiEnv) -> None:
+    pid = create_project(env, bob)
+    today = date.today().isoformat()
+    l = stored(env, bob, pid).listing
+    assert l.brokerageRequest.confirmed and l.brokerageRequest.requestedAt == today
+    assert (l.status, l.statusCheckedAt) == ("AVAILABLE", today)
+    await user.open(f"/projects/{pid}")
+    assert user.find(marker="listing.brokerageRequest.confirmed").elements.pop().value is True  # type: ignore[attr-defined]
+    assert user.find(marker="listing.brokerageRequest.requestedAt").elements.pop().value == today  # type: ignore[attr-defined]
+    assert user.find(marker="listing.status").elements.pop().value == "AVAILABLE"  # type: ignore[attr-defined]
+    assert user.find(marker="listing.statusCheckedAt").elements.pop().value == today  # type: ignore[attr-defined]
+
+
+async def test_editor_setting_status_available_records_check_date_today(user: User, env: _ui_env.UiEnv) -> None:
+    pid = create_project(env, bob, sample=True)  # 샘플의 확인일은 2026-12-29
+    await user.open(f"/projects/{pid}")
+    status = user.find(marker="listing.status").elements.pop()
+    checked = user.find(marker="listing.statusCheckedAt").elements.pop()
+    status.set_value("CONTRACT_COMPLETED")  # type: ignore[attr-defined]
+    await settle()
+    assert checked.value == "2026-12-29"  # type: ignore[attr-defined]  # 다른 상태로 바꿔도 확인일은 그대로
+    status.set_value("AVAILABLE")  # type: ignore[attr-defined]
+    await settle()
+    assert checked.value == date.today().isoformat()  # type: ignore[attr-defined]
+    user.find(marker="save").click()
+    await settle()
+    assert stored(env, bob, pid).listing.statusCheckedAt == date.today().isoformat()
+
+
+async def test_editor_select_change_does_not_rebuild_the_tab(user: User, env: _ui_env.UiEnv) -> None:
+    """select 를 고를 때 탭 전체를 다시 그리면 페이지가 잠깐 짧아져 스크롤이 맨 위로 올라간다. 탭 요소가 그대로(다시 만들어지지 않음)인지 확인한다."""
+    pid = create_project(env, bob)
+    await user.open(f"/projects/{pid}")
+    memo = user.find(marker="memo").elements.pop()
+    for marker, value, shown in [
+        ("listing.dealType", "MONTHLY_RENT", "listing.monthlyRentManwon"),
+        ("listing.parking.status", "AVAILABLE", "listing.parking.spaces"),
+        ("listing.maintenanceFee.status", "CONFIRMED", "maintenance-items"),
+        ("listing.moveIn.type", "DATE", "listing.moveIn.date"),
+        ("listing.propertyType", "LAND", "listing.landCategory"),
+    ]:
+        user.find(marker=marker).elements.pop().set_value(value)  # type: ignore[attr-defined]
+        await settle()
+        await user.should_see(marker=shown)
+        assert user.find(marker="memo").elements.pop() is memo and not memo.is_deleted  # type: ignore[attr-defined]
+    assert stored(env, bob, pid).listing.dealType == "SALE"  # 저장 전이므로 서버 값은 그대로
+    await user.should_not_see(marker="listing.salePriceManwon")
+
+
+async def test_editor_move_in_is_required_warns_on_save_and_still_saves(user: User, env: _ui_env.UiEnv) -> None:
+    pid = create_project(env, bob)
+    await user.open(f"/projects/{pid}")
+    await user.should_see("입주가능일은 필수 표시 항목입니다")
+    assert user.find(marker="listing.moveIn.type").elements.pop().star.visible  # type: ignore[attr-defined]  # 빨간 별표
+    user.find(marker="listing.location.complexName").type("테스트단지")
+    await settle()
+    user.find(marker="save").click()
+    await settle()
+    await user.should_see("입주가능일이 입력되지 않았습니다")
+    assert stored(env, bob, pid).listing.location.complexName == "테스트단지"  # 경고만 하고 저장은 한다
+    # 날짜를 입력하면 안내가 사라진다
+    user.find(marker="listing.moveIn.type").elements.pop().set_value("DATE")  # type: ignore[attr-defined]
+    await settle()
+    user.find(marker="listing.moveIn.date").type("2027-03-01")
+    await settle()
+    await user.should_not_see(marker="move-in-required")
+    user.find(marker="save").click()
+    await settle()
+    assert stored(env, bob, pid).listing.moveIn.date == "2027-03-01"
+
+
+async def test_editor_other_price_terms_are_editable_and_listed_in_conditions_preview(user: User, env: _ui_env.UiEnv) -> None:
+    pid = create_project(env, bob)
+    await user.open(f"/projects/{pid}")
+    user.find(marker="listing.dealType").elements.pop().set_value("MONTHLY_RENT")  # type: ignore[attr-defined]
+    await settle()
+    user.find(marker="listing.monthlyDepositManwon").type("5000")
+    user.find(marker="listing.monthlyRentManwon").type("70")
+    user.find(marker="other-term-add").click()
+    await settle()
+    await user.should_see(marker="other-term-0")
+    user.find(marker="other-term-0-deposit").type("45000")
+    user.find(marker="listing.priceNegotiable").click()
+    await settle()
+    await user.should_see("보증금 4억 5,000만원")  # 영상 ‘거래 조건’ 카드에 나오는 모든 금액 조건
+    await user.should_see("다른 조건 · 전세")
+    await user.should_see("협의 가능")
+    user.find(marker="save").click()
+    await settle()
+    l = stored(env, bob, pid).listing
+    assert l.priceNegotiable is True and l.otherTerms is not None
+    assert [(t.kind, t.depositManwon) for t in l.otherTerms] == [("JEONSE", 45000)]
+    user.find(marker="other-term-0-remove").click()
+    user.find(marker="listing.priceNegotiable").click()
+    await settle()
+    user.find(marker="save").click()
+    await settle()
+    l = stored(env, bob, pid).listing
+    assert l.otherTerms is None and l.priceNegotiable is None  # 비우면 ‘없음’(키 자체가 없다)으로 돌아간다
+
+
+async def test_editor_photo_cards_are_compact_and_the_rest_lives_in_the_detail_panel(user: User, env: _ui_env.UiEnv) -> None:
+    pid = create_project(env, bob, sample=True)
+    photos = stored(env, bob, pid).photos
+    await user.open(f"/projects/{pid}")
+    user.find(marker="tab-photos").click()
+    await settle()
+    await user.should_see(f"영상 사용 {len(photos)}장")
+    for p in photos:
+        await user.should_see(marker=f"photo-card-{p.photoId}")
+        for key in ("photo-space", "photo-caption", "photo-use", "photo-edit", "ai-generate"):
+            await user.should_see(marker=f"{key}-{p.photoId}")
+        await user.should_not_see(marker=f"photo-delete-{p.photoId}")  # 삭제·교체·AI 초안은 상세 패널에만 있다
+    first = photos[0].photoId
+    user.find(marker=f"photo-open-{first}").click()  # 카드(썸네일)를 눌러도 상세 패널이 열린다
+    await settle()
+    for key in ("photo-delete", "photo-space-detail", "photo-caption-detail", "ai-generate-detail"):
+        await user.should_see(marker=f"{key}-{first}")
+    user.find(marker=f"photo-caption-detail-{first}").type("넓은 거실")
+    await settle()
+    user.find(marker="save").click()
+    await settle()
+    assert stored(env, bob, pid).photos[0].caption.endswith("넓은 거실")
+
+
 async def test_editor_photos_upload_reorder_attest_and_delete(user: User, env: _ui_env.UiEnv) -> None:
     pid = create_project(env, bob)
     await user.open(f"/projects/{pid}")
@@ -178,7 +304,10 @@ async def test_editor_photos_upload_reorder_attest_and_delete(user: User, env: _
     await settle()
     saved = stored(env, bob, pid).photos[0]
     assert saved.caption == "거실" and saved.rights.status == "CONFIRMED"
-    # 삭제
+    # 삭제는 상세 패널에서 (카드에는 공간 라벨·영상 사용·자막만 둔다)
+    await user.should_see(marker=f"photo-card-{photos[0].photoId}")
+    user.find(marker=f"photo-edit-{photos[0].photoId}").click()
+    await settle()
     user.find(marker=f"photo-delete-{photos[0].photoId}").click()
     await settle()
     await user.should_see("사진 (0/10)")
@@ -308,25 +437,96 @@ async def test_editor_ai_caption_flow(ai_user: User, ai_env: _ui_env.UiEnv) -> N
     await user.open(f"/projects/{pid}")
     user.find(marker="tab-photos").click()
     await settle()
-    # 외부 전송 허용 → 생성 (처음에는 사진 전송 동의 창)
-    user.find(marker="ai-allow").click()
-    await settle()
-    user.find(marker="confirm-ok").click()
-    await settle()
+    # 사진별 ‘전송 허용’ 체크는 없다. 분석을 누르면 전송 동의 창이 열리고, 취소하면 아무것도 전송하지 않는다
+    await user.should_not_see(marker="photo-send-p1")
+    await user.should_not_see(marker="ai-allow")
+    assert not stored(env, bob, pid).photos[0].ai.sendAllowed
     user.find(marker="ai-generate-p1").click()
     await settle(20)
     await user.should_see("사진을 외부 AI 공급자")
-    user.find(marker="ai-consent-ok").click()
+    await user.should_see("전송처 호스트")
+    await user.should_see("데이터 취급")
+    user.find(marker="ai-send-cancel").click()
+    await settle()
+    assert len(env.net.calls) == 0 and not stored(env, bob, pid).photos[0].ai.sendAllowed  # type: ignore[attr-defined]
+    # 동의하면 전송 허용이 기록되어(서버 가드용) 분석이 시작된다. 이번 작업 중 다시 묻지 않기는 화면 상태일 뿐 저장되지 않는다
+    user.find(marker="ai-generate-p1").click()
+    await settle(20)
+    user.find(marker="ai-send-remember").click()
+    user.find(marker="ai-send-confirm").click()
     await settle(30)
-    await user.should_see("AI 제안 공간: 욕실")
     assert len(env.net.calls) == 1  # type: ignore[attr-defined]
-    assert stored(env, bob, pid).photos[0].ai.sendAllowed  # 생성 전에 저장했으므로 전송 허용 설정은 서버에도 있다
+    saved = stored(env, bob, pid).photos[0]
+    assert saved.ai.sendAllowed and saved.ai.draft is None  # 생성 전에 저장했으므로 전송 허용 설정은 서버에도 있다 (초안은 저장 전)
+    assert env.ctx.ai_for(bob).service.public_settings()["consentAcknowledged"]  # 공급자 확인도 같은 동의로 기록된다
+    # ‘다시 묻지 않기’ 를 고른 뒤에는 같은 공급자의 다른 사진을 동의 창 없이 분석한다
+    user.find(marker="ai-generate-p2").click()
+    await settle(30)
+    assert len(env.net.calls) == 2  # type: ignore[attr-defined]
+    await user.should_not_see("사진을 외부 AI 공급자")
+    # 초안은 상세 패널에서 확인하고 자막에 적용한다
+    user.find(marker="photo-edit-p1").click()
+    await settle()
+    await user.should_see("AI 제안 공간: 욕실")
     user.find(marker="ai-apply-caption-p1").click()
     await settle()
     await user.should_see("자막에 적용했습니다")
     user.find(marker="save").click()
     await settle()
     assert stored(env, bob, pid).photos[0].caption == "욕실 세면대와 거울"
+
+
+async def test_editor_ai_busy_state_and_overall_progress(ai_user: User, ai_env: _ui_env.UiEnv, monkeypatch: pytest.MonkeyPatch) -> None:
+    """분석 중에는 버튼이 ‘분석 중…’ 으로 바뀌고 카드에 ‘분석 중입니다’ 가 보이며, 일괄 분석은 ‘n / 전체 완료’ 를 보인다. 화면은 멈추지 않는다."""
+    from realestate.server.ai.service import AiService
+
+    env, user = ai_env, ai_user
+    env.ctx.vault.set(bob.id, "openai", "sk-ui-test-KEY-0123456789abcdef")
+    env.ctx.ai_for(bob).service.update_settings(enabled=True)
+    real = AiService.generate_caption
+    gate = asyncio.Event()
+    started: list[str] = []
+
+    async def slow(self: AiService, project_id: str, photo_id: str, expected_version: str | None = None):
+        started.append(photo_id)
+        await gate.wait()
+        return await real(self, project_id, photo_id, expected_version)
+
+    monkeypatch.setattr(AiService, "generate_caption", slow)
+    pid = create_project(env, bob, sample=True)
+    await user.open(f"/projects/{pid}")
+    user.find(marker="tab-photos").click()
+    await settle()
+    user.find(marker="ai-generate-p1").click()
+    await settle(10)
+    user.find(marker="ai-send-confirm").click()
+    await settle(20)
+    assert started == ["p1"]
+    await user.should_see("분석 중입니다")
+    await user.should_see("분석 중…")
+    busy_button = next(e for e in user.find(marker="ai-generate-p1").elements if isinstance(e, ui.button))
+    assert not busy_button.enabled and "loading" in busy_button._props  # 분석 중에는 다시 누를 수 없고 스피너가 돈다
+    user.find(marker="photo-edit-p1").click()
+    await settle()
+    await user.should_see(marker="ai-busy-p1")  # 상세 패널에도 진행 표시
+    gate.set()
+    await settle(40)
+    await user.should_not_see("분석 중입니다")
+    assert stored(env, bob, pid).photos[0].ai.sendAllowed
+    # 일괄 분석: 전체 진행 막대와 ‘n / 전체 완료’
+    gate.clear()
+    started.clear()
+    user.find(marker="ai-batch").click()
+    await settle(10)
+    user.find(marker="ai-send-confirm").click()
+    await settle(30)
+    await user.should_see("사진 AI 분석 중입니다")
+    await user.should_see("0 / ")
+    assert len(started) == 2  # 동시에 2장씩
+    gate.set()
+    await settle(60)
+    await user.should_see("진행: ")
+    assert len(env.net.calls) >= 3  # type: ignore[attr-defined]
 
 async def test_listings_new_from_memo_intake(ai_user: User, ai_env: _ui_env.UiEnv) -> None:
     env, user = ai_env, ai_user

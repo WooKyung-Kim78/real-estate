@@ -5,7 +5,9 @@ from datetime import UTC, datetime
 
 from realestate.lib.ai.batch import BATCH_DEFAULTS, failed_ids, run_batch
 from realestate.lib.ai.guard import (
+    ai_privacy_eligibility,
     ai_send_eligibility,
+    allow_photo_send,
     apply_draft_result,
     apply_draft_to_caption,
     edit_draft,
@@ -217,6 +219,25 @@ class TestSendEligibility:
         assert ai_send_eligibility(exposed(True, False)).ok is False
         e = ai_send_eligibility(exposed(True, True))
         assert (e.ok, e.source, e.src) == (True, "masked", "local-media/m.png")
+
+    def test_consent_dialog_records_send_allowed_only_for_privacy_reviewed_photos(self) -> None:
+        """사진별 체크 대신 동의 창이 sendAllowed 를 켠다. 동의 창은 개인정보 검토를 대신하지 못한다."""
+        p = sample_project(approved=False)
+        assert not any(x.ai.sendAllowed for x in p.photos)  # 기본은 불허
+        assert ai_privacy_eligibility(p.photos[0]).ok is True and ai_send_eligibility(p.photos[0]).ok is False
+        pending = with_ai(p, "p2", lambda x: x.model_copy(update={"privacy": x.privacy.model_copy(update={"status": "PENDING"})}))
+        allowed = allow_photo_send(pending, ["p1", "p2"])
+        by_id = {x.photoId: x for x in allowed.photos}
+        assert by_id["p1"].ai.sendAllowed is True and ai_send_eligibility(by_id["p1"]).ok is True
+        assert by_id["p2"].ai.sendAllowed is False  # 개인정보 검토가 끝나지 않은 사진은 동의해도 허용되지 않는다
+        assert by_id["p3"].ai.sendAllowed is False  # 요청하지 않은 사진은 그대로
+        assert changed_versions(allowed) == []  # 전송 허용 표시는 승인 대상이 아니다
+
+    def test_batch_targets_before_consent_look_at_privacy_only(self) -> None:
+        p = sample_project(approved=False)
+        assert select_batch_targets(p.photos).ids == []  # 동의 전에는 전송 조건 미충족
+        before = select_batch_targets(p.photos, consent_pending=True)
+        assert before.ids[:2] == ["p1", "p2"] and not before.skipped
 
 
 class TestBatch:

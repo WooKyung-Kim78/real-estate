@@ -8,6 +8,7 @@ import io
 import json
 import re
 from collections.abc import Iterator
+from datetime import date
 from typing import Any
 
 import pytest
@@ -177,8 +178,11 @@ def test_only_checked_items_are_applied_and_forbidden_paths_are_rejected(h: Harn
     lst = p["listing"]
     assert [lst["dealType"], lst["monthlyDepositManwon"], lst["monthlyRentManwon"], lst["rooms"], lst["bathrooms"], lst["exclusiveAreaM2"]] == ["MONTHLY_RENT", 20000, 1200, 4, 3, 224.79]
     assert lst["location"]["legalDong"] == "동빙고동" and lst["location"]["jibun"] == "1-70" and lst["location"]["complexName"] == "엠베시애비뉴빌" and lst["location"]["sido"] == ""
-    assert lst["brokerageRequest"]["confirmed"] is False
-    assert lst["status"] == "UNKNOWN"
+    # 새 매물은 중개의뢰 확인·거래 가능 상태로 시작하며 날짜는 만든 날(로컬)이다. 메모 분석 결과로는 바뀌지 않는다
+    today = date.today().isoformat()
+    assert lst["brokerageRequest"]["confirmed"] is True and lst["brokerageRequest"]["requestedAt"] == today
+    assert lst["status"] == "AVAILABLE" and lst["statusCheckedAt"] == today
+    assert "otherTerms" not in lst  # 원문과 대조하지 못한 ‘다른 금액 조건’은 기본 해제라 들어가지 않는다
     assert "approval" not in p
     assert {"욕실 3개", "방 4개"} <= {x["text"] for x in p["intake"]["photoFacts"]}
     assert "010-1234" not in json.dumps(p, ensure_ascii=False)  # 원문 메모는 보관하지 않는다

@@ -121,6 +121,36 @@ def test_issue_and_date_helpers() -> None:
     assert format_date("2026-03-04T12:00:00+09:00").startswith("2026. 03.")
 
 
+def test_issue_field_names_point_at_the_input_to_focus() -> None:
+    from realestate.ui.scroll import field_names
+
+    assert field_names("listing.moveIn")[:2] == ["listing.moveIn", "listing.moveIn.type"]  # 입주가능일 차단 사유 → 구분 선택 칸
+    assert field_names("listing.moveIn.date")[:3] == ["listing.moveIn.date", "listing.moveIn", "listing.moveIn.type"]
+    assert "listing.location.sigungu" in field_names("listing.location")
+    assert field_names("office.phone")[0] == "office.phone"
+
+
+async def test_issue_card_passes_the_field_to_the_field_callback(user: User) -> None:
+    from realestate.lib.validate import Issue
+    from realestate.ui.components import issue_card_groups
+
+    went: list[tuple[str, str | None]] = []
+
+    @ui.page("/_issue_field")
+    def page() -> None:
+        issue_card_groups(
+            [Issue(code="MOVE_IN_UNKNOWN", message="입주가능일이 확인되지 않았습니다", field="listing.moveIn")],
+            [],
+            lambda _tab: None,
+            lambda tab, field: went.append((tab, field)),
+        )
+
+    await user.open("/_issue_field")
+    await user.should_see("입주가능일이 확인되지 않았습니다")
+    user.find("고치러 가기").click()
+    assert went == [("listing", "listing.moveIn")]
+
+
 async def test_components_render(user: User) -> None:
     """확인창·배지·검증 카드를 현재 화면에 그려 본다"""
     from realestate.lib.validate import Issue

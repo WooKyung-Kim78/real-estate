@@ -10,7 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Literal
 
-from .schema import PropertyType
+from .format import is_valid_date
+from .schema import Listing, PropertyType
 
 PROPERTY_LABEL: dict[PropertyType, str] = {
     "APARTMENT": "아파트",
@@ -129,6 +130,20 @@ def required_items_text(t: PropertyType) -> list[str]:
     if p.moveIn:
         items.append("입주가능일")
     return items
+
+
+def move_in_missing(listing: Listing) -> bool:
+    """입주가능일이 필수인 유형(건축물)인데 비었거나 ‘미확인’인가 (날짜 구분인데 날짜가 없는 경우 포함)"""
+    if not profile_of(listing.propertyType).moveIn:
+        return False
+    m = listing.moveIn
+    if m.type == "UNKNOWN":
+        return True
+    if m.type == "DATE":
+        return not is_valid_date(m.date)
+    if m.type == "NEGOTIABLE_PERIOD":
+        return not (m.period and m.periodMonth)
+    return False
 
 
 def direction_basis_label(t: PropertyType) -> str:

@@ -12,10 +12,11 @@
     badge(text, variant='default', *, icon=None) -> ui.label
         variant: default|secondary|destructive|danger|outline|success|warning|info|muted. icon 은 Quasar 아이콘 이름.
 
-    issue_cards(blocking_errors: list[Issue], warnings: list[Issue], on_goto: Callable[[str], None]) -> ui.dialog
+    issue_cards(blocking_errors: list[Issue], warnings: list[Issue], on_goto: Callable[[str], None], on_field=None) -> ui.dialog
         게시 차단 사유를 카드로 보여 주는 창(IssueCardsDialog). 만들기만 하고 열지 않는다 → `dlg = issue_cards(...); dlg.open()`.
         on_goto(tab) 는 ‘고치러 가기’ 를 눌렀을 때 창을 닫고 호출된다. tab 은 EditorTab 값 'listing'|'photos'|'compare'|'approval'|'preview'.
-    issue_card_groups(blocking_errors, warnings, on_goto) -> None   창 없이 현재 컨테이너에 같은 카드 묶음을 그린다
+        on_field(tab, field) 를 주면 on_goto 대신 호출된다 (field 는 검증 항목의 경로 — 입력 칸으로 스크롤·강조할 때 쓴다).
+    issue_card_groups(blocking_errors, warnings, on_goto, on_field=None) -> None   창 없이 현재 컨테이너에 같은 카드 묶음을 그린다
     tab_of_issue(issue) -> str | None,  TAB_LABEL: dict[str, str]   (IssueCards.tsx 의 같은 이름)
 
     photo_attestation(project: Project, mutate: Callable[[Callable[[Project], Project]], None]) -> Callable[[Project], None]
@@ -80,6 +81,7 @@ BadgeVariant = Literal["default", "secondary", "destructive", "danger", "outline
 ButtonVariant = Literal["default", "outline", "ghost", "destructive"]
 AlertKind = Literal["default", "info", "success", "warning", "destructive"]
 EditorTab = Literal["listing", "photos", "compare", "approval", "preview"]
+FieldGoto = Callable[[str, str | None], None]
 
 _BADGE_BASE = "inline-flex w-fit shrink-0 items-center justify-center gap-1 overflow-hidden rounded-md border px-2 py-0.5 text-xs font-medium whitespace-nowrap"
 _BADGE: dict[str, str] = {
@@ -335,7 +337,7 @@ _TONE = {
 }
 
 
-def _issue_card(issue: Issue, kind: str, on_goto: Callable[[str], None]) -> None:
+def _issue_card(issue: Issue, kind: str, on_goto: Callable[[str], None], on_field: FieldGoto | None = None) -> None:
     tab = tab_of_issue(issue)
     tone, icon_tone, icon = _TONE[kind]
     with (
@@ -353,12 +355,18 @@ def _issue_card(issue: Issue, kind: str, on_goto: Callable[[str], None]) -> None
                     badge("수동 검토 필요", "warning")
                 ui.label(issue.code).classes("font-mono rounded bg-[#eff2f5] px-1 py-0.5")
         if tab:
-            button("고치러 가기", variant="outline", small=True, on_click=lambda t=tab: on_goto(t), classes="shrink-0 self-center").props(
-                "icon-right=arrow_forward"
-            )
+            button(
+                "고치러 가기",
+                variant="outline",
+                small=True,
+                on_click=(lambda t=tab, f=issue.field: on_field(t, f)) if on_field else (lambda t=tab: on_goto(t)),
+                classes="shrink-0 self-center",
+            ).props("icon-right=arrow_forward")
 
 
-def _group(title: str, issues: list[Issue], kind: str, on_goto: Callable[[str], None], note: str | None = None) -> None:
+def _group(
+    title: str, issues: list[Issue], kind: str, on_goto: Callable[[str], None], note: str | None = None, on_field: FieldGoto | None = None
+) -> None:
     if not issues:
         return
     with ui.column().classes("w-full gap-2"):
@@ -368,29 +376,39 @@ def _group(title: str, issues: list[Issue], kind: str, on_goto: Callable[[str], 
         if note:
             ui.label(note).classes(theme.HINT)
         for i in issues:
-            _issue_card(i, kind, on_goto)
+            _issue_card(i, kind, on_goto, on_field)
 
 
-def issue_card_groups(blocking_errors: list[Issue], warnings: list[Issue], on_goto: Callable[[str], None]) -> None:
+def issue_card_groups(
+    blocking_errors: list[Issue], warnings: list[Issue], on_goto: Callable[[str], None], on_field: FieldGoto | None = None
+) -> None:
     sp = split_issues(blocking_errors)
-    _group("차단 사유", sp.blocking, "error", on_goto)
+    _group("차단 사유", sp.blocking, "error", on_goto, on_field=on_field)
     _group(
         "승인 단계에서 해결",
         sp.approval,
         "approval",
         on_goto,
         "다른 차단 사유를 모두 해결한 뒤 ‘검증·승인·내보내기’ 탭에서 담당 개업공인중개사가 승인합니다.",
+        on_field,
     )
-    _group("경고·수동 검토", warnings, "warn", on_goto, "게시를 막지는 않지만 담당자가 직접 확인해야 하는 항목입니다.")
+    _group("경고·수동 검토", warnings, "warn", on_goto, "게시를 막지는 않지만 담당자가 직접 확인해야 하는 항목입니다.", on_field)
 
 
-def issue_cards(blocking_errors: list[Issue], warnings: list[Issue], on_goto: Callable[[str], None]) -> ui.dialog:
+def issue_cards(
+    blocking_errors: list[Issue], warnings: list[Issue], on_goto: Callable[[str], None], on_field: FieldGoto | None = None
+) -> ui.dialog:
     sp = split_issues(blocking_errors)
     dlg = ui.dialog()
 
     def goto(tab: str) -> None:
         dlg.close()
         on_goto(tab)
+
+    def goto_field(tab: str, field: str | None) -> None:
+        dlg.close()
+        if on_field:
+            on_field(tab, field)
 
     with dlg, ui.card().classes("w-full max-w-3xl gap-4 p-6 rounded-xl").style("max-height: 85vh; overflow-y: auto"):
         with ui.column().classes("w-full gap-1.5"):
@@ -400,7 +418,7 @@ def issue_cards(blocking_errors: list[Issue], warnings: list[Issue], on_goto: Ca
             ).classes(theme.MUTED + " text-sm leading-relaxed")
         if not sp.blocking:
             ui.label("데이터 수정이 필요한 차단 사유가 없습니다.").classes("text-sm text-[#007e46]")
-        issue_card_groups(blocking_errors, warnings, goto)
+        issue_card_groups(blocking_errors, warnings, goto, goto_field if on_field else None)
     return dlg
 
 
@@ -423,30 +441,30 @@ def photo_attestation(project: Project, mutate: Callable[[Callable[[Project], Pr
 
     with (
         ui.column()
-        .classes("w-full my-3 gap-3 rounded-lg border-2 border-[#2256bb]/40 bg-[#2256bb]/5 p-4")
+        .classes("w-full gap-1 rounded-lg border border-[#2256bb]/40 bg-[#2256bb]/5 px-3 py-2")
         .props('data-testid="photo-attestation"')
     ):
-        with ui.row().classes("items-center gap-2 font-semibold"):
+        with ui.row().classes("w-full flex-nowrap items-center gap-2"):
             ui.icon("verified_user").classes("text-xl text-[#2256bb]")
-            ui.label("사진 확인 (한 번만 체크)")
-        ui.label(
-            "영상에 쓰는 사진 전체에 대해 아래 내용을 확인해야 게시용 영상을 만들 수 있습니다. 앱이 사진을 대신 검토하지 않으며 확인 책임은 담당 개업공인중개사에게 있습니다."
-        ).classes("text-sm " + theme.MUTED)
-        with ui.element("ul").classes("list-disc space-y-1 pl-5 text-sm leading-relaxed"):
-            for t in PHOTO_ATTESTATION_ITEMS:
-                with ui.element("li"):
-                    ui.label(t)
+            check = ui.checkbox(on_change=on_toggle).props('aria-label="위 내용을 모두 확인했습니다" dense')
+            check.mark("photo-attestation-check")
+            with ui.row().classes("min-w-0 flex-1 items-baseline gap-x-2 text-sm"):
+                ui.label("사진 확인 (권리·개인정보, 한 번만 체크)").classes("font-semibold")
+                summary = ui.label().classes("")
+                status = ui.label().classes("font-medium")
         warn_box = ui.column().classes("w-full")
         with warn_box:
             warn_body = alert("warning")
             with warn_body:
                 warn_label = ui.label().classes("leading-relaxed")
-        with ui.row().classes("w-full flex-nowrap items-start gap-3"):
-            check = ui.checkbox(on_change=on_toggle).props('aria-label="위 내용을 모두 확인했습니다" dense').classes("mt-0.5")
-            check.mark("photo-attestation-check")
-            with ui.row().classes("items-baseline gap-0 text-sm font-medium"):
-                summary = ui.label().classes("")
-                status = ui.label().classes("ml-2")
+        with ui.expansion("확인 내용·책임 안내 보기").props("dense").classes("w-full text-sm"):
+            ui.label(
+                "영상에 쓰는 사진 전체에 대해 아래 내용을 확인해야 게시용 영상을 만들 수 있습니다. 앱이 사진을 대신 검토하지 않으며 확인 책임은 담당 개업공인중개사에게 있습니다."
+            ).classes("text-sm " + theme.MUTED)
+            with ui.element("ul").classes("list-disc space-y-1 pl-5 text-sm leading-relaxed"):
+                for t in PHOTO_ATTESTATION_ITEMS:
+                    with ui.element("li"):
+                        ui.label(t)
 
     def update(p: Project) -> None:
         state["project"] = p
@@ -467,7 +485,7 @@ def photo_attestation(project: Project, mutate: Callable[[Callable[[Project], Pr
             if s.checked
             else f"확인 전 ({s.confirmed}/{s.total}장)"
         )
-        status.classes(replace="ml-2 " + ("text-emerald-600" if s.checked else "text-amber-600"))
+        status.classes(replace="font-medium " + ("text-emerald-600" if s.checked else "text-amber-600"))
 
     update(project)
     return update

@@ -10,10 +10,11 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from nicegui import background_tasks, ui
+from nicegui import ui
 
 from realestate.lib.app_types import LOCAL_USER
 from realestate.lib.issues import split_issues
+from realestate.lib.property import move_in_missing
 from realestate.lib.schema import Project, parse_project
 from realestate.server.http import HttpError
 from realestate.ui.components import alert, badge, button, dialog_frame, issue_cards, set_busy, workflow_select
@@ -24,6 +25,7 @@ from realestate.ui.pages.editor_listing import build_listing_tab
 from realestate.ui.pages.editor_photos import build_photos_tab
 from realestate.ui.pages.editor_preview import build_preview_tab
 from realestate.ui.pages.editor_state import EditorState
+from realestate.ui.scroll import focus_field, run_keeping_scroll
 from realestate.ui.session import error_message, get_ctx, notify, toast
 
 TABS = (
@@ -75,13 +77,23 @@ def build_editor(state: EditorState) -> None:
 
     def open_issues() -> None:
         v = state.validation
-        dlg = issue_cards(v.blockingErrors, v.warnings, goto_tab)
+        dlg = issue_cards(v.blockingErrors, v.warnings, goto_tab, goto_field)
         dlg.on("hide", lambda: dlg.delete())
         dlg.open()
 
     def goto_tab(tab: str) -> None:
         tabs.value = tab
         ui.run_javascript("window.scrollTo({top: 0, behavior: 'smooth'})")
+
+    def goto_field(tab: str, field: str | None) -> None:
+        """‘고치러 가기’: 탭을 열고 그 항목의 입력 칸으로 스크롤해 강조한다"""
+        if tab == cur["tab"]:
+            if field:
+                focus_field(field)
+            return
+        goto_tab(tab)
+        if field:
+            ui.timer(0.5, lambda: focus_field(field), once=True)
 
     async def save() -> Project | None:
         return await state.save()
@@ -95,17 +107,29 @@ def build_editor(state: EditorState) -> None:
         blocking = len(split_issues(validate_listing_for_export(saved, datetime.now(UTC)).blockingErrors).blocking)
         if blocking:
             ui.notify(
-                f"저장했습니다{suffix} — 게시 차단 사유 {blocking}건",
+                f"저장했습니다{suffix} — 게시 차단 사유 {blocking}건 (위의 ‘차단 {blocking}’ 버튼으로 확인)",
                 type="warning",
                 position="bottom-right",
                 timeout=8000,
-                actions=[{"label": "사유 보기", "handler": open_issues}],
+                multi_line=True,
             )
         else:
             toast(f"저장했습니다{suffix}", "success")
+        if move_in_missing(saved.listing):
+            # 저장은 되었지만 필수 항목이 비어 있다
+            ui.notify(
+                "입주가능일이 입력되지 않았습니다 (필수 항목). ‘매물·사무소’ 탭의 ‘입주가능일 구분’에서 입력하세요. 입력하지 않으면 게시용 영상을 내보낼 수 없습니다.",
+                type="warning",
+                position="bottom-right",
+                timeout=10000,
+                multi_line=True,
+            )
+
+    async def on_re_save(_: Any = None) -> None:
+        await save()
 
     state.on_saved = on_saved
-    ui.on("re_save", lambda _=None: background_tasks.create(save()))
+    ui.on("re_save", on_re_save)
     ui.timer(0.1, lambda: ui.run_javascript(_SAVE_JS), once=True)
 
     # ---------- 위쪽 막대 ----------
@@ -187,7 +211,7 @@ def build_editor(state: EditorState) -> None:
 
     @ui.refreshable
     def tab_content() -> None:
-        _BUILDERS[cur["tab"]](state, tab_content.refresh)
+        _BUILDERS[cur["tab"]](state, lambda: run_keeping_scroll(tab_content.refresh))
 
     def _tab_changed(tab: str) -> None:
         cur["tab"] = tab

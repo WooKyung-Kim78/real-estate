@@ -15,6 +15,7 @@ from .ad_phrases import scan_ad_text
 from .approval import VERSION_LABEL, changed_versions
 from .compare.cards import build_comparison_cards, compute_results
 from .compare.engine import CompareResult
+from .facts import OTHER_TERM_LABEL
 from .format import days_between, is_valid_date
 from .jsutil import js_trim, to_iso_string
 from .links import parse_allowed_external_url
@@ -188,9 +189,11 @@ def validate_listing_for_export(project: Project, now: datetime | None = None) -
         warn("PHOTO_ORDER_DUP", "사진 순서 값이 중복되어 입력 순서로 정렬됩니다", "photos")
 
     # 자막·문구
-    texts = [(t, f"listing.highlights.{i}") for i, t in enumerate(listing.highlights)] + [
-        (p.caption, f"photos.{p.photoId}.caption") for p in photos if p.useInVideo
-    ]
+    texts = (
+        [(t, f"listing.highlights.{i}") for i, t in enumerate(listing.highlights)]
+        + [(t.note, f"listing.otherTerms.{i}.note") for i, t in enumerate(listing.otherTerms or []) if t.note]
+        + [(p.caption, f"photos.{p.photoId}.caption") for p in photos if p.useInVideo]
+    )
     for t, f in texts:
         for h in scan_ad_text(t, listing.verifiedClaims):
             if h.code == "SUPERIORITY_CLAIM":
@@ -276,6 +279,8 @@ def _validate_listing_fields(project: Project, err: Err, warn: Warn) -> None:
         if sale is not None or jeonse is not None:
             err("PRICE_FIELD_MISMATCH", "월세 매물에 매매가·전세보증금 필드가 입력되어 있습니다", "listing")
 
+    _validate_other_terms(listing, err, warn)
+
     # 층 (시행령: 총 층수 / 고시: 해당 층수, 의뢰인 요청 시 저·중·고 대체) — 건물이 있는 유형만
     fl = listing.floor
     if prof.floors:
@@ -358,6 +363,34 @@ def _validate_listing_fields(project: Project, err: Err, warn: Warn) -> None:
             "listing.buildingRegistry",
             True,
         )
+
+
+def _validate_other_terms(listing: Listing, err: Err, warn: Warn) -> None:
+    """대표 거래 형태 외에 함께 표시하는 다른 금액 조건: 표시되는 금액이 ‘확인 불가’로 나가지 않도록 필요한 값을 요구한다"""
+    terms = listing.otherTerms or []
+    if not terms and not listing.priceNegotiable:
+        return
+    needs = {
+        "SALE": (("priceManwon", "매매가"),),
+        "JEONSE": (("depositManwon", "보증금"),),
+        "MONTHLY_RENT": (("depositManwon", "보증금"), ("monthlyRentManwon", "월 차임")),
+        "YEARLY_RENT": (("priceManwon", "연세"),),
+    }
+    for i, t in enumerate(terms, 1):
+        tag = f"다른 금액 조건 {i}({OTHER_TERM_LABEL[t.kind]})"
+        if t.kind == "OTHER":
+            if _blank(t.note):
+                err("OTHER_TERM_INVALID", f"{tag}: 내용을 입력하세요", "listing.otherTerms")
+            continue
+        for key, word in needs[t.kind]:
+            if not _pos_int(getattr(t, key)):
+                err("OTHER_TERM_INVALID", f"{tag}: {word}(만원)이 없거나 올바르지 않습니다", "listing.otherTerms")
+    warn(
+        "PRICE_TERMS_REVIEW",
+        "가격 조정(협의) 가능 표시나 다른 금액 조건이 있습니다. 중개의뢰인이 의뢰한 조건과 같은지 담당자가 확인하세요",
+        "listing.otherTerms",
+        True,
+    )
 
 
 def _validate_maintenance(listing: Listing, err: Err, warn: Warn) -> None:

@@ -11,6 +11,7 @@ import re
 import sqlite3
 import sys
 from collections.abc import Iterator
+from datetime import date
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -234,6 +235,17 @@ def test_fresh_database_has_no_user_or_session_tables_and_refuses_a_legacy_one(t
 
 
 # ---------- 매물: 작업 상태 ----------
+def test_new_blank_project_starts_with_request_confirmed_and_available_status(h: Harness) -> None:
+    """새 매물: 중개의뢰 확인·거래 가능 상태가 자동이고 날짜는 만든 날(로컬)이다. 샘플은 이미 있는 값을 그대로 둔다."""
+    c = h.client()
+    l = c.post("/api/projects", {}).body["project"]["listing"]
+    today = date.today().isoformat()
+    assert l["brokerageRequest"] == {"confirmed": True, "requestedAt": today, "evidenceNote": ""}
+    assert (l["status"], l["statusCheckedAt"]) == ("AVAILABLE", today)
+    sample = c.post("/api/projects", {"sample": "project-with-compare.json"}).body["project"]["listing"]
+    assert sample["brokerageRequest"]["requestedAt"] == "2026-12-20" and sample["statusCheckedAt"] == "2026-12-29"
+
+
 def test_unknown_or_malformed_project_ids_are_404_on_every_route(h: Harness) -> None:
     c = h.client()
     created = c.post("/api/projects", {"sample": "project-with-compare.json"})

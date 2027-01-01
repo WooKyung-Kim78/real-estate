@@ -375,8 +375,24 @@ class ProjectStore:
             it = b.get("intake")
             if isinstance(it, (dict, list)):
                 project = self._apply_intake(project, it if isinstance(it, dict) else {})
-        rec = self.repo.create(user_id, project, "saved")
+        rec = self.repo.create(user_id, self._with_new_listing_defaults(project), "saved")
         return rec
+
+    def _with_new_listing_defaults(self, project: Project) -> Project:
+        """새 매물의 기본값: 중개의뢰 확인(의뢰일 = 오늘)과 거래 가능 상태(확인일 = 오늘). 값이 이미 있는 샘플은 그대로 둔다."""
+        today = self._now().astimezone().strftime("%Y-%m-%d")
+        listing = project.listing
+        update: dict[str, Any] = {}
+        if not listing.brokerageRequest.confirmed:
+            update["brokerageRequest"] = listing.brokerageRequest.model_copy(
+                update={"confirmed": True, "requestedAt": listing.brokerageRequest.requestedAt or today}
+            )
+        if listing.status == "UNKNOWN":
+            update["status"] = "AVAILABLE"
+            update["statusCheckedAt"] = listing.statusCheckedAt or today
+        elif listing.status == "AVAILABLE" and not listing.statusCheckedAt:
+            update["statusCheckedAt"] = today
+        return project.model_copy(update={"listing": listing.model_copy(update=update)}) if update else project
 
     def _apply_intake(self, project: Project, it: dict[str, Any]) -> Project:
         m = it.get("meta")

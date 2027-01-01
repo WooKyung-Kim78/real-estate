@@ -364,7 +364,7 @@ def create_new_listing_dialog(user: LocalUser, on_created: Callable[[str], None]
                 return
             st["busy"] = None
             ui.notify(
-                "AI 초안으로 만들었습니다. 층·중개의뢰 확인·중개사무소·사진은 직접 입력·확인하세요.",
+                "AI 초안으로 만들었습니다. 층·중개사무소·사진은 직접 입력·확인하세요 (중개의뢰 확인·거래 가능 상태는 오늘 날짜로 자동 기록됨).",
                 type="positive",
                 position="bottom-right",
                 timeout=10000,

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, StringConstraints, ValidationError
+from pydantic import BaseModel, Field, StringConstraints, ValidationError, field_validator
 
 from .ai.types import SPACE_LABELS, AiDraft, SpaceLabel
 from .fonts import DEFAULT_FONT, FontId
@@ -155,6 +155,22 @@ class MaintenanceFee(BaseModel):
     includedItemsNote: str = ""
 
 
+OtherTermKind = Literal["SALE", "JEONSE", "MONTHLY_RENT", "YEARLY_RENT", "OTHER"]
+
+
+class OtherTerm(BaseModel):
+    """대표 거래 형태 외에 함께 제시하는 다른 금액 조건 (예: 월세 매물의 전세·연세 조건). 영상 ‘거래 조건’ 카드와 설명란에 모두 표시된다."""
+
+    kind: OtherTermKind = "MONTHLY_RENT"
+    # SALE: 매매가, YEARLY_RENT: 연세(만원)
+    priceManwon: Num | None = None
+    # JEONSE·MONTHLY_RENT: 보증금(만원)
+    depositManwon: Num | None = None
+    monthlyRentManwon: Num | None = None
+    # 보충 설명(선납·협의 등). OTHER 는 이 문구가 곧 조건이다
+    note: str = Field(default="", max_length=60)
+
+
 class Direction(BaseModel):
     value: Literal["동", "서", "남", "북", "북동", "북서", "남동", "남서"] | None = None
     # 거실·안방 등 기준
@@ -186,6 +202,9 @@ class Listing(BaseModel):
     jeonseDepositManwon: Num | None = None
     monthlyDepositManwon: Num | None = None
     monthlyRentManwon: Num | None = None
+    # 가격 조정(협의) 가능 표시와 다른 금액 조건. 기본값(None)은 저장·승인 해시에서 빠져 기존 승인이 바뀌지 않는다 (가격 항목이라 ‘가격’ 버전에 포함)
+    priceNegotiable: bool | None = None
+    otherTerms: list[OtherTerm] | None = Field(default=None, max_length=5)
     floor: Floor = Field(default_factory=Floor)
     moveIn: MoveIn = Field(default_factory=MoveIn)
     rooms: Num | None = None
@@ -199,6 +218,16 @@ class Listing(BaseModel):
     highlights: list[str] = Field(default_factory=list)
     # 사실 확인을 마친 문구 종류 (즉시입주·도보·옵션)
     verifiedClaims: list[Literal["IMMEDIATE_MOVE_IN", "WALK_TIME", "OPTIONS"]] = Field(default_factory=list)
+
+    @field_validator("priceNegotiable")
+    @classmethod
+    def _negotiable_true_or_none(cls, v: bool | None) -> bool | None:
+        return True if v else None
+
+    @field_validator("otherTerms")
+    @classmethod
+    def _no_empty_terms(cls, v: list[OtherTerm] | None) -> list[OtherTerm] | None:
+        return v or None
 
 
 class ComplexRef(BaseModel):

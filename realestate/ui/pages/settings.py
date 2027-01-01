@@ -34,6 +34,7 @@ from realestate.ui.components import (
     text_input,
 )
 from realestate.ui.layout import page_frame
+from realestate.ui.scroll import refresh_keeping_scroll
 from realestate.ui.session import error_message, get_ctx, toast
 from realestate.ui.update_ui import update_card
 
@@ -325,7 +326,7 @@ def _ai_card(s: Settings, apply: Callable[[Settings], None], reload: Callable[[]
     with card().mark("ai-card"):
         card_header(
             "AI 사진 설명",
-            "사진별 영상 자막 초안을 AI가 작성합니다. 기본값은 꺼짐이며, 켜더라도 개인정보 검토를 마치고 외부 전송을 허용한 사진만 처리한 사본으로 전송됩니다. "
+            "사진별 영상 자막 초안을 AI가 작성합니다. 기본값은 꺼짐이며, 켜더라도 개인정보 검토를 마친 사진만, ‘AI 분석’을 누를 때 나오는 전송 동의 창에서 동의한 경우에만 처리한 사본으로 전송됩니다. "
             "미리보기와 MP4 렌더 과정에서는 AI 를 호출하지 않습니다.",
         )
         with card_content().classes("gap-6"):
@@ -559,11 +560,11 @@ def settings_page(youtube: str | None = None, reason: str | None = None) -> None
 
     async def reload() -> None:
         load()
-        ai_section.refresh()
+        refresh_keeping_scroll(ai_section)
 
     def apply(s: Settings) -> None:
         state["s"], state["error"] = s, ""
-        ai_section.refresh()
+        refresh_keeping_scroll(ai_section)
 
     with page_frame("설정"):
         # Google 인증을 마치고 돌아오면 /settings?youtube=connected|error&reason=... 로 온다. 결과를 알리고 주소를 정리한다.

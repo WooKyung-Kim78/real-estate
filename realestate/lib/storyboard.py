@@ -105,6 +105,48 @@ def _chunk(rows: list[T], n: int) -> list[list[T]]:
     return [rows[i * size : (i + 1) * size] for i in range(parts)]
 
 
+# 정보 카드(overlay._rows)의 한 행 높이를 글자 수로 어림한다. 카드 본문은 안전 영역 안(제목 줄을 뺀 약 960px)에 들어가야 글씨를 줄이지 않고 읽힌다.
+_CARD_TEXT_WIDTH = WIDTH - 64 - 130
+_CARD_BODY_LIMIT = 1000
+
+
+def _text_px(text: str, size: float) -> float:
+    """기본 글꼴(빙그레) 기준 글자 폭 어림 (한글 약 0.7em, 숫자·영문 약 0.5em)"""
+    w = 0.0
+    for ch in text:
+        if ch == " ":
+            w += 0.27
+        elif ch in ",.·:/()-":
+            w += 0.3
+        elif ch.isascii():
+            w += 0.5
+        else:
+            w += 0.72
+    return w * size
+
+
+def _est_lines(text: str, size: float) -> int:
+    return max(1, math.ceil(_text_px(text, size) / (_CARD_TEXT_WIDTH * 0.95)))
+
+
+def _row_cost(row: FactRow) -> int:
+    _label, value = row
+    main, *rest = value.split("\n")
+    sub = sum(6 + _est_lines(r, 38) * 53 for r in rest)
+    return 42 + _est_lines(main, 60) * 75 + sub + 28 + 34
+
+
+def _split_rows(rows: list[FactRow], max_rows: int) -> list[list[FactRow]]:
+    """정보 카드 나누기: 카드당 최대 max_rows 행으로 고르게 나누되, 줄이 길어 한 카드에 다 들어가지 않으면 카드 수를 늘린다."""
+    parts = _chunk(rows, max_rows)
+    n = len(parts)
+    while n < len(rows) and any(sum(_row_cost(r) for r in part) - 34 > _CARD_BODY_LIMIT for part in parts):
+        n += 1
+        size = math.ceil(len(rows) / n)
+        parts = [rows[i * size : (i + 1) * size] for i in range(math.ceil(len(rows) / size))]
+    return parts
+
+
 @dataclass
 class _Entry:
     scene: Scene
@@ -141,7 +183,7 @@ def build_storyboard(project: Project, cards: list[ComparisonCard]) -> Storyboar
     for i, photo in enumerate(body):
         entries.append(_Entry(PhotoScene(photo=photo, index=i + 1, total=len(body), motion=motions[i + 1]), 0, "photo"))
 
-    cond = _chunk(condition_rows(listing), MAX_ROWS_PER_CARD)
+    cond = _split_rows(condition_rows(listing), MAX_ROWS_PER_CARD)
     for i, rows in enumerate(cond):
         entries.append(_Entry(ConditionsScene(rows=rows, part=i + 1, parts=len(cond)), INFO, "fixed"))
     det = _chunk(detail_rows(listing), MAX_ROWS_PER_CARD)

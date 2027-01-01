@@ -32,6 +32,8 @@ _TERMS_EXCLUDED = (
     "jeonseDepositManwon",
     "monthlyDepositManwon",
     "monthlyRentManwon",
+    "priceNegotiable",
+    "otherTerms",
     "status",
     "statusCheckedAt",
     "brokerageRequest",
@@ -58,6 +60,9 @@ def compute_versions(project: Project) -> ApprovalVersions:
         "jeonse": listing.jeonseDepositManwon,
         "monthlyDeposit": listing.monthlyDepositManwon,
         "monthlyRent": listing.monthlyRentManwon,
+        # 값이 없으면 해시에서 빠지므로(None) 이 항목이 없던 기존 승인은 그대로 유효하다
+        "negotiable": listing.priceNegotiable,
+        "otherTerms": listing.otherTerms,
     }
     status = {
         "status": listing.status,
