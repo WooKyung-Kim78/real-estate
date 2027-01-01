@@ -6,8 +6,11 @@
 
 from __future__ import annotations
 
+import sys
+
 from nicegui import ui
 
+from realestate import launcher
 from realestate.ui import theme
 from realestate.ui.components import (
     alert,
@@ -131,6 +134,15 @@ def update_card() -> None:
 
     btn: dict[str, ui.button] = {}
 
+    async def quit_app() -> None:
+        ok = await confirm(
+            "프로그램을 종료합니다. 렌더 중인 작업이 있으면 중단되며, 작업 중인 내용은 이미 저장되어 있습니다.",
+            title="프로그램을 종료할까요?",
+            confirm_label="종료",
+        )
+        if ok and launcher.request_shutdown():
+            toast("프로그램을 종료합니다. 이 브라우저 탭은 닫아도 됩니다.", "success")
+
     @ui.refreshable
     def body() -> None:
         info = svc.available
@@ -171,6 +183,12 @@ def update_card() -> None:
                 with ui.row().classes("items-center gap-3"):
                     btn["check"] = button("지금 확인", icon="refresh", variant="outline", on_click=check, marker="update-check")
                     ui.label("설치는 직접 [업데이트]를 눌렀을 때만 진행됩니다.").classes("text-xs " + theme.MUTED)
+            if sys.platform == "darwin" and launcher.can_shutdown():
+                with ui.row().classes("items-center gap-3"):
+                    button("프로그램 종료", icon="power_settings_new", variant="outline", on_click=quit_app, marker="app-quit")
+                    ui.label("Mac 에는 콘솔 창이 없어 여기서 끝낼 수 있습니다 (Dock 의 앱 아이콘 → 종료도 같습니다).").classes(
+                        "text-xs " + theme.MUTED
+                    )
 
     with card().mark("update-card"):
         card_header("프로그램 정보 / 업데이트", "프로그램 버전과 새 버전 확인 상태입니다.", icon="info")

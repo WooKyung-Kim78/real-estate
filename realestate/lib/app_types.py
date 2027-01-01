@@ -192,12 +192,12 @@ class MusicTrack(BaseModel):
 
 
 class VoiceInfo(BaseModel):
-    # 'sapi:<Windows 음성 이름>' 또는 'openai:<목소리>' (project.audio.narration.voice 에 그대로 넣는다)
+    # 'sapi:<Windows 음성 이름>' · 'say:<macOS 음성 이름>' · 'openai:<목소리>' (project.audio.narration.voice 에 그대로 넣는다)
     id: str
     label: str
-    provider: Literal["sapi", "openai"]
+    provider: Literal["sapi", "say", "openai"]
     available: bool
-    # 쓸 수 없는 이유 또는 데이터 취급 안내 (openai 는 낭독문이 외부로 전송됨)
+    # 쓸 수 없는 이유 또는 데이터 취급 안내 (sapi·say 는 이 PC 안에서만 합성, openai 는 낭독문이 외부로 전송됨)
     note: str
 
 

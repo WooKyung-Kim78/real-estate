@@ -15,6 +15,7 @@ from nicegui.testing.user_simulation import user_simulation
 
 from realestate import launcher
 from realestate.server import context as context_module
+from realestate.ui import update_ui
 from realestate.updater import client_fetch
 from tests import _ui_env
 from tests._ui_env import MAIN_FILE
@@ -66,7 +67,9 @@ def launched() -> list[Path]:
 async def env(feed: Feed, launched: list[Path], monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[_ui_env.UiEnv]:
     monkeypatch.setattr(context_module, "DEFAULT_UPDATE_URL", FEED_URL)
     e = _ui_env.start(
-        update_fetch=client_fetch(httpx.AsyncClient(transport=httpx.MockTransport(feed.handler))), update_launch=launched.append
+        update_fetch=client_fetch(httpx.AsyncClient(transport=httpx.MockTransport(feed.handler))),
+        update_launch=launched.append,
+        update_platform="win32",
     )
     yield e
     _ui_env.stop()
@@ -180,3 +183,28 @@ async def test_update_notice_and_install_button_need_no_login_or_admin_role(user
     await user.should_see(marker="update-install")
     await user.should_not_see("관리자에게 업데이트를 요청하세요")
     await user.should_not_see("관리자만")
+
+
+async def test_quit_button_is_only_for_mac_where_there_is_no_console_window(
+    user: User, env: _ui_env.UiEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stopped = asyncio.Event()
+    monkeypatch.setattr(launcher, "SHUTDOWN_DELAY", 0.01)
+    launcher.set_shutdown_hook(stopped.set)
+    try:
+        await user.open("/settings")
+        await user.should_not_see(marker="app-quit")  # Windows·Linux 는 콘솔 창을 닫아 끝낸다
+        monkeypatch.setattr(update_ui.sys, "platform", "darwin")
+        await user.open("/settings")
+        await user.should_see(marker="app-quit")
+        user.find(marker="app-quit").click()
+        await user.should_see("프로그램을 종료할까요?")
+        user.find(marker="confirm-cancel").click()
+        await asyncio.sleep(0.2)
+        assert not stopped.is_set()  # 취소하면 끝내지 않는다
+        user.find(marker="app-quit").click()
+        await user.should_see("프로그램을 종료할까요?")
+        user.find(marker="confirm-ok").click()
+        await asyncio.wait_for(stopped.wait(), 3)
+    finally:
+        launcher.set_shutdown_hook(None)

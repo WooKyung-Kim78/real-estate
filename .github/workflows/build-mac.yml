@@ -1,0 +1,228 @@
+name: build-mac
+
+# macOS 설치판(.app / .zip / .dmg) 빌드. 수동 실행 또는 v* 태그를 올릴 때만 돈다.
+# 태그(vX.Y.Z)를 올리면 release 작업이 GitHub Release 에 zip·dmg·sha256·version.json 을 붙인다.
+# 임시(ad-hoc) 서명본을 만든다. Developer ID 서명·공증은 인증서를 키체인에 넣어야 해서 여기서는 하지 않는다 (packaging/build-mac.sh 머리글 참고).
+on:
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: "version.json 에 넣을 변경 내용 (줄마다 한 항목)"
+        required: false
+        default: ""
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-mac-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: build (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # macos-13 러너는 2025-12 에 없어졌다. Intel(x86_64)은 macos-15-intel 을 쓴다 (GitHub 이 2027-08 까지만 제공하는 마지막 Intel 러너).
+        # 그 뒤에는 macos-14 에서 TARGET_ARCH=x86_64 (Rosetta)로 만들 수 있으나, 모든 의존 패키지에 x86_64 wheel 이 있어야 하며 구현하지 않았다.
+        include:
+          - os: macos-14
+            arch: arm64
+          - os: macos-15-intel
+            arch: x86_64
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: 태그와 버전 확인
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          VER="$(python -c 'from realestate.version import __version__; print(__version__)')"
+          if [ "v$VER" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::태그 $GITHUB_REF_NAME 와 realestate/version.py 의 버전 v$VER 이 다릅니다. 버전을 맞춘 뒤 태그를 다시 만드세요."
+            exit 1
+          fi
+
+      - name: 의존 패키지 설치
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,build]"
+
+      - name: 번들될 FFmpeg 정보 (라이선스·빌드 옵션 확인용)
+        run: |
+          FFMPEG_EXE="$(python -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')"
+          echo "$FFMPEG_EXE"
+          "$FFMPEG_EXE" -version
+
+      - name: 테스트
+        run: python -m pytest -q -p no:cacheprovider
+
+      - name: 린트
+        run: python -m ruff check .
+
+      - name: 앱 빌드
+        env:
+          NOTES: ${{ inputs.notes }}
+        run: |
+          PYTHON="$(command -v python)" bash packaging/build-mac.sh
+
+      - name: 스모크 테스트 (번들 앱 실행)
+        env:
+          SMOKE_PORT: "18787"
+        run: |
+          set -uo pipefail
+          APP_BIN="$PWD/dist/RealEstateShorts.app/Contents/MacOS/RealEstateShorts"
+          DATA_DIR="$RUNNER_TEMP/re-data"
+          LOG="$RUNNER_TEMP/app.log"
+          OUT="$RUNNER_TEMP/smoke.mp4"
+          mkdir -p "$DATA_DIR"
+          echo "APP_LOG=$LOG" >> "$GITHUB_ENV"
+
+          tail_log() { echo "----- 앱 로그 (마지막 80줄) -----"; tail -n 80 "$LOG" 2>/dev/null || true; }
+          fail() { echo "::error::$*"; tail_log; exit 1; }
+
+          BUNDLED_FFMPEG="$(find dist/RealEstateShorts.app -type f -name 'ffmpeg-*' | head -n 1)"
+          [ -n "$BUNDLED_FFMPEG" ] || fail "번들 안에 FFmpeg 가 없습니다"
+          "$BUNDLED_FFMPEG" -version | sed -n '1p' || fail "번들된 FFmpeg 를 실행할 수 없습니다"
+
+          REALESTATE_DATA_DIR="$DATA_DIR" PORT="$SMOKE_PORT" REALESTATE_LOG=stdout "$APP_BIN" --no-browser >"$LOG" 2>&1 &
+          APP_PID=$!
+          echo "APP_PID=$APP_PID" >> "$GITHUB_ENV"
+
+          ok=0
+          for _ in $(seq 1 60); do
+            if curl -fsS "http://127.0.0.1:$SMOKE_PORT/api/health" >/dev/null 2>&1; then ok=1; break; fi
+            kill -0 "$APP_PID" 2>/dev/null || fail "앱이 시작 도중 종료되었습니다"
+            sleep 1
+          done
+          [ "$ok" = "1" ] || fail "60초 안에 /api/health 가 응답하지 않았습니다"
+          curl -fsS "http://127.0.0.1:$SMOKE_PORT/api/health"; echo
+
+          code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$SMOKE_PORT/listings")"
+          [ "$code" = "200" ] || fail "/listings 가 200 이 아니라 $code 를 돌려주었습니다"
+
+          echo "렌더 시험 (검토용, 가장 빠른 x264 preset)"
+          env -u FFMPEG_BIN RENDER_PRESET=ultrafast RENDER_INTERPOLATOR=bilinear \
+            "$APP_BIN" --run-module realestate.cli.render \
+            --project samples/project-with-compare.json --mode review --out "$OUT" || fail "렌더 실패"
+          [ -f "$OUT" ] || fail "렌더 결과 $OUT 가 없습니다"
+          SIZE="$(wc -c < "$OUT" | tr -d ' ')"
+          echo "렌더 결과: $SIZE bytes"
+          [ "$SIZE" -gt 102400 ] || fail "렌더 결과가 너무 작습니다 ($SIZE bytes)"
+
+      - name: 서명 정보 (참고용, 실패해도 계속)
+        if: always()
+        continue-on-error: true
+        run: |
+          codesign --verify --deep --strict --verbose=2 dist/RealEstateShorts.app || true
+          spctl -a -vv dist/RealEstateShorts.app || true
+
+      - name: 앱 종료
+        if: always()
+        run: |
+          if [ -n "${APP_PID:-}" ]; then
+            kill "$APP_PID" 2>/dev/null || true
+            for _ in 1 2 3 4 5 6 7 8 9 10; do
+              kill -0 "$APP_PID" 2>/dev/null || break
+              sleep 1
+            done
+            kill -9 "$APP_PID" 2>/dev/null || true
+          fi
+          if [ "${{ job.status }}" != "success" ] && [ -n "${APP_LOG:-}" ]; then
+            echo "----- 앱 로그 (마지막 80줄) -----"
+            tail -n 80 "$APP_LOG" 2>/dev/null || true
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RealEstateShorts-mac-${{ matrix.arch }}
+          path: |
+            dist/*.zip
+            dist/*.dmg
+            dist/*.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: 태그와 버전 확인
+        run: |
+          VER="$(python -c 'from realestate.version import __version__; print(__version__)')"
+          if [ "v$VER" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::태그 $GITHUB_REF_NAME 와 realestate/version.py 의 버전 v$VER 이 다릅니다."
+            exit 1
+          fi
+          echo "VERSION=$VER" >> "$GITHUB_ENV"
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: RealEstateShorts-mac-*
+          merge-multiple: true
+          path: release-files
+
+      - name: version.json 만들기
+        env:
+          UPDATE_PRIVATE_KEY: ${{ secrets.UPDATE_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          python -m pip install -e .
+          ls -l release-files
+          BASE="https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}"
+          ZIP_ARM64="release-files/RealEstateShorts-$VERSION-mac-arm64.zip"
+          ZIP_X86="release-files/RealEstateShorts-$VERSION-mac-x86_64.zip"
+          test -f "$ZIP_ARM64"
+          test -f "$ZIP_X86"
+          ARGS=(--version "$VERSION" --notes "macOS 버전 $VERSION"
+            --mac-arm64 "$ZIP_ARM64" --mac-arm64-url "$BASE/$(basename "$ZIP_ARM64")"
+            --mac-x86_64 "$ZIP_X86" --mac-x86_64-url "$BASE/$(basename "$ZIP_X86")"
+            --out release-files/version.json)
+          KEY_FILE="$RUNNER_TEMP/update-private.pem"
+          if [ -n "${UPDATE_PRIVATE_KEY:-}" ]; then
+            umask 077
+            printf '%s\n' "$UPDATE_PRIVATE_KEY" > "$KEY_FILE"
+            ARGS+=(--private-key "$KEY_FILE")
+          else
+            echo "UPDATE_PRIVATE_KEY 시크릿이 없어 서명 없이 version.json 을 만듭니다."
+          fi
+          python tools/make_version_json.py "${ARGS[@]}"
+          rm -f "$KEY_FILE"
+          cat release-files/version.json
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release-files/*.zip
+            release-files/*.dmg
+            release-files/*.sha256
+            release-files/version.json
+          generate_release_notes: true

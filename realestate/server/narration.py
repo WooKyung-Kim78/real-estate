@@ -1,8 +1,11 @@
 """아나운서 음성(TTS). 장면별 낭독문을 WAV 로 합성해 둔다 (렌더·미리보기 중에는 합성하지 않는다).
 
 - sapi  : Windows 에 설치된 한국어 음성(예: Microsoft Heami). 로컬에서만 합성하며 어떤 데이터도 밖으로 나가지 않는다.
+- say   : macOS 에 설치된 한국어 음성(예: Yuna). /usr/bin/say 로 AIFF 를 만들고 FFmpeg 로 WAV 로 바꾼다. 로컬에서만 합성하며
+          어떤 데이터도 밖으로 나가지 않는다.
 - openai: 사용자 본인의 OpenAI 키로 낭독문(주소·금액 포함)을 OpenAI 에 보낸다. 사용자의 명시적 확인이 필요하다.
 
+목소리 id 는 'sapi:<Windows 음성 이름>' · 'say:<macOS 음성 이름>' · 'openai:<목소리>' 이며, voices() 에 있는 것만 합성할 수 있다.
 NarrationService 는 프레임워크 비종속이다. 목소리 목록(voices), 낭독문 하나의 합성(synthesize), 매물 전체 클립 만들기(generate)를 제공한다.
 """
 
@@ -45,6 +48,13 @@ OPENAI_INSTRUCTIONS = "한국어 부동산 안내 방송의 아나운서처럼 �
 Voice = VoiceInfo
 # PowerShell 스크립트와 환경 변수를 받아 표준 출력을 돌려준다 (시험에서 모의 실행기로 바꾼다)
 PowerShellRunner = Callable[[str, dict[str, str]], Awaitable[str]]
+# 명령줄(say·FFmpeg)을 받아 표준 출력을 돌려준다. 실패하면 예외 (시험에서 모의 실행기로 바꾼다)
+SayRunner = Callable[[list[str]], Awaitable[str]]
+
+SAY_BIN = "/usr/bin/say"
+SAY_NONE_NOTE = "설치된 한국어 음성이 없습니다 (시스템 설정 > 손쉬운 사용 > 음성 콘텐츠 > 시스템 음성 > 음성 관리에서 한국어 음성 설치)"
+# `say -v '?'` 의 한 줄: "Yuna                ko_KR    # 안녕하세요! …" (이름에 공백·괄호가 있을 수 있다)
+_SAY_VOICE_LINE = re.compile(r"^(?P<name>\S.*?)\s+(?P<locale>[A-Za-z]{2,3}[_-][A-Za-z0-9]{2,8})\s*(?:#.*)?$")
 
 _LIST_VOICES_SCRIPT = (
     "Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).GetInstalledVoices() | "
@@ -72,6 +82,34 @@ def _run_powershell(script: str, env: dict[str, str]) -> str:
 async def default_runner(script: str, env: dict[str, str]) -> str:
     # 이벤트 루프 종류와 무관하게 동작하도록 스레드에서 실행한다
     return await asyncio.to_thread(_run_powershell, script, env)
+
+
+def _run_argv(argv: list[str]) -> str:
+    r = subprocess.run(argv, capture_output=True, timeout=90, check=True, stdin=subprocess.DEVNULL)
+    return r.stdout.decode("utf-8", errors="replace")
+
+
+async def default_say_runner(argv: list[str]) -> str:
+    return await asyncio.to_thread(_run_argv, argv)
+
+
+def parse_say_voices(out: str) -> list[str]:
+    """`say -v '?'` 출력에서 한국어(ko_KR 등) 음성 이름만 모은다 (같은 이름은 한 번만)."""
+    names: list[str] = []
+    for line in re.split(r"\r?\n", out):
+        m = _SAY_VOICE_LINE.match(line.strip())
+        if m and m["locale"].lower().startswith("ko") and m["name"] not in names:
+            names.append(m["name"])
+    return names
+
+
+def _find_ffmpeg() -> str:
+    env = os.environ.get("FFMPEG_BIN")
+    if env:
+        return env
+    import imageio_ffmpeg
+
+    return str(imageio_ffmpeg.get_ffmpeg_exe())
 
 
 def wav_seconds(buf: bytes) -> float | None:
@@ -102,19 +140,29 @@ class NarrationService:
         speech_url: str | None = None,
         tmp_dir: str | Path | None = None,
         now: Callable[[], datetime] | None = None,
+        *,
+        say_run: SayRunner | None = None,
+        ffmpeg: str | None = None,
     ) -> None:
         self._fetch = fetch
         self._run = run or default_runner
+        self._say_run = say_run or default_say_runner
+        self._ffmpeg = ffmpeg
         self._platform = platform or sys.platform
         self._speech_url = speech_url or OPENAI_SPEECH_URL
         self._tmp_dir = Path(tmp_dir) if tmp_dir else Path(tempfile.gettempdir())
         self._now = now or (lambda: datetime.now(UTC))
         self._sapi_voices: list[str] | None = None
+        self._say_voices: list[str] | None = None
         self._busy: set[str] = set()
 
     @property
     def is_windows(self) -> bool:
         return self._platform in ("win32", "windows")
+
+    @property
+    def is_mac(self) -> bool:
+        return self._platform in ("darwin", "macos")
 
     async def installed_korean(self) -> list[str]:
         """설치된 한국어 SAPI 음성 이름 목록 (Windows 에서만. 조회에 실패하면 빈 목록)"""
@@ -133,6 +181,17 @@ class NarrationService:
                 self._sapi_voices = []
         return self._sapi_voices
 
+    async def installed_say_korean(self) -> list[str]:
+        """설치된 한국어 macOS 음성 이름 목록 (macOS 에서만. `say -v '?'` 조회에 실패하면 빈 목록)"""
+        if not self.is_mac:
+            return []
+        if self._say_voices is None:
+            try:
+                self._say_voices = parse_say_voices(await self._say_run([SAY_BIN, "-v", "?"]))
+            except Exception:  # noqa: BLE001 - 음성 목록을 못 읽으면 ‘없음’으로 본다
+                self._say_voices = []
+        return self._say_voices
+
     async def voices(self, openai_key: bool) -> list[Voice]:
         out: list[Voice] = []
         ko = await self.installed_korean()
@@ -146,7 +205,21 @@ class NarrationService:
                     note="내 PC 에서만 합성합니다. 데이터가 밖으로 나가지 않습니다",
                 )
             )
-        if not ko:
+        if self.is_mac:
+            say_ko = await self.installed_say_korean()
+            for n in say_ko:
+                out.append(
+                    Voice(
+                        id=f"say:{n}",
+                        label=f"{n} (내 Mac 한국어 음성)",
+                        provider="say",
+                        available=True,
+                        note="내 Mac 에서만 합성합니다. 데이터가 밖으로 나가지 않습니다",
+                    )
+                )
+            if not say_ko:
+                out.append(Voice(id="say:none", label="macOS 한국어 음성", provider="say", available=False, note=SAY_NONE_NOTE))
+        elif not ko:
             note = (
                 "설치된 한국어 음성이 없습니다 (Windows 설정 > 시간 및 언어 > 음성에서 한국어 음성 설치)"
                 if self.is_windows
@@ -174,9 +247,41 @@ class NarrationService:
             raise CaptionError("INVALID_RESPONSE", "tts-text", "낭독문이 비어 있거나 너무 깁니다")
         if provider == "sapi":
             return await self._sapi(name, text)
+        if provider == "say":
+            return await self._say(name, text)
         if provider == "openai":
             return await self._openai(name, text, api_key, timeout_ms)
         raise CaptionError("PROVIDER_UNAVAILABLE", "tts-voice", "선택할 수 없는 목소리입니다")
+
+    async def _say(self, name: str | None, text: str) -> bytes:
+        if name is None or name not in await self.installed_say_korean():
+            raise CaptionError("PROVIDER_UNAVAILABLE", "tts-say", "설치되지 않은 음성입니다")
+        self._tmp_dir.mkdir(parents=True, exist_ok=True)
+        id = secrets.token_hex(8)
+        in_file = self._tmp_dir / f"narr-{id}.txt"
+        aiff = self._tmp_dir / f"narr-{id}.aiff"
+        wav = self._tmp_dir / f"narr-{id}.wav"
+        # say 는 [[rate 100]] 같은 내장 명령을 해석하므로 낭독문의 ‘[[’ 는 무력화한다. 낭독문은 명령줄이 아닌 파일로 넘긴다
+        in_file.write_text(text.replace("[[", "[ ["), encoding="utf-8")
+        try:
+            await self._say_run([SAY_BIN, "-v", name, "-o", str(aiff), "-f", str(in_file)])
+            if not aiff.exists():
+                raise CaptionError("PROVIDER_ERROR", "tts-say-nofile", "음성 파일을 만들지 못했습니다")
+            ffmpeg = self._ffmpeg or _find_ffmpeg()
+            await self._say_run(
+                [ffmpeg, "-nostdin", "-y", "-loglevel", "error", "-i", str(aiff), "-map_metadata", "-1", "-ac", "1", "-ar", "22050"]
+                + ["-c:a", "pcm_s16le", str(wav)]
+            )
+            if not wav.exists():
+                raise CaptionError("PROVIDER_ERROR", "tts-say-nowav", "음성 파일을 만들지 못했습니다")
+            return wav.read_bytes()
+        except CaptionError:
+            raise
+        except Exception:  # noqa: BLE001 - 어떤 실패든 사용자 안내 문구로 바꾼다
+            raise CaptionError("PROVIDER_ERROR", "tts-say", "내 Mac 의 음성 합성에 실패했습니다") from None
+        finally:
+            for f in (in_file, aiff, wav):
+                f.unlink(missing_ok=True)
 
     async def _sapi(self, name: str | None, text: str) -> bytes:
         if name is None or name not in await self.installed_korean():

@@ -10,6 +10,7 @@ import asyncio
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -73,6 +74,17 @@ _CHILDREN_LOCK = threading.Lock()
 _STOPPING = threading.Event()
 
 
+def _kill_process_group(child: subprocess.Popen[bytes]) -> None:
+    """POSIX: 렌더 프로세스는 새 세션(=자기 프로세스 그룹)으로 시작하므로 그룹 전체(FFmpeg 포함)를 끝낸다."""
+    killpg = getattr(os, "killpg", None)
+    try:
+        if killpg is None:
+            raise OSError
+        killpg(child.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+    except (OSError, ProcessLookupError):
+        child.kill()
+
+
 def terminate_render_processes(*, stop_new: bool = False) -> int:
     """실행 중인 렌더 하위 프로세스(와 그 FFmpeg)를 모두 끝낸다 (프로그램 종료·업데이트 때). 끝낸 개수를 돌려준다.
     stop_new 이면 이후 시작하려는 렌더도 바로 실패시킨다 (프로그램이 끝나는 중일 때만 쓴다)."""
@@ -93,7 +105,7 @@ def terminate_render_processes(*, stop_new: bool = False) -> int:
                     check=False,
                 )
             else:
-                child.kill()
+                _kill_process_group(child)
         except (OSError, subprocess.SubprocessError):
             child.kill()
     return len(children)
@@ -110,6 +122,7 @@ def _run_blocking(cmd: list[str], a: RenderArgs, cwd: str | None) -> RenderResul
             stderr=subprocess.PIPE,
             env={**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            start_new_session=sys.platform != "win32",
         )
     except OSError as e:
         return RenderResult(False, None, str(e))

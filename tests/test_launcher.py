@@ -18,6 +18,7 @@ import pytest
 
 from realestate import __main__ as entry
 from realestate import launcher
+from realestate.paths import default_user_data_dir
 from realestate.server import render_jobs
 from realestate.server.render_jobs import RenderArgs, default_render_command
 from realestate.server.vault import load_app_secret
@@ -25,18 +26,32 @@ from realestate.server.vault import load_app_secret
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def _user_dirs_env(tmp_path: Path) -> dict[str, str]:
+    """사용자 데이터 폴더가 어느 운영체제에서든 tmp_path 안으로 가도록 하는 환경 변수 (Windows APPDATA, macOS/Linux HOME·XDG_DATA_HOME)"""
+    home = tmp_path / "home"
+    return {"APPDATA": str(tmp_path / "AppData"), "HOME": str(home), "USERPROFILE": str(home), "XDG_DATA_HOME": str(tmp_path / "xdg")}
+
+
+def _isolate_user_dirs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    for k, v in _user_dirs_env(tmp_path).items():
+        monkeypatch.setenv(k, v)
+    from realestate import paths
+
+    return paths.default_user_data_dir().resolve()
+
+
 # ---------------------------------------------------------------- 데이터 폴더
-def test_installed_mode_uses_appdata_and_loads_env_from_there(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    appdata = tmp_path / "AppData"
+def test_installed_mode_uses_user_data_dir_and_loads_env_from_there(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    expected = _isolate_user_dirs(monkeypatch, tmp_path)
     cwd = tmp_path / "somewhere"
     cwd.mkdir()
     (cwd / ".env").write_text("FROM_CWD=1\n", encoding="utf-8")
-    monkeypatch.setenv("APPDATA", str(appdata))
     monkeypatch.setattr(launcher, "is_installed", lambda: True)
     env: dict[str, str] = {}
     dd = launcher.prepare_environment(env, cwd=cwd)
-    assert dd == (appdata / "real-estate").resolve() and dd.is_dir()
+    assert dd == expected and dd.is_dir() and tmp_path.resolve() in dd.parents
     assert env["REALESTATE_DATA_DIR"] == str(dd)
+    assert env["NICEGUI_STORAGE_PATH"] == str(dd / ".nicegui")  # 현재 폴더(Finder 실행은 /)가 아니라 데이터 폴더에 둔다
     assert "FROM_CWD" not in env  # 설치판은 현재 폴더의 .env 를 읽지 않는다
     (dd / ".env").write_text("UPDATE_URL=https://example.test/v.json\nPORT=9123\n", encoding="utf-8")
     env2: dict[str, str] = {}
@@ -68,9 +83,9 @@ def test_installed_flag_from_env_and_frozen(monkeypatch: pytest.MonkeyPatch, tmp
     monkeypatch.delenv("REALESTATE_INSTALLED")
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     assert paths.is_installed()
-    monkeypatch.setenv("APPDATA", str(tmp_path))
+    expected = _isolate_user_dirs(monkeypatch, tmp_path)
     monkeypatch.delenv("REALESTATE_DATA_DIR", raising=False)
-    assert paths.data_dir() == (tmp_path / "real-estate").resolve()  # prepare_environment 를 거치지 않는 하위 프로세스도 같은 폴더
+    assert paths.data_dir() == expected  # prepare_environment 를 거치지 않는 하위 프로세스도 같은 폴더
 
 
 def test_app_secret_is_created_in_user_data_dir(tmp_path: Path) -> None:
@@ -248,7 +263,7 @@ def test_bind_host_is_loopback_unless_explicitly_overridden() -> None:
 
 
 def test_launch_refuses_non_loopback_host_without_override(tmp_path: Path) -> None:
-    env = {**os.environ, "APPDATA": str(tmp_path), "REALESTATE_INSTALLED": "1", "HOST": "0.0.0.0", "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
+    env = {**os.environ, **_user_dirs_env(tmp_path), "REALESTATE_INSTALLED": "1", "HOST": "0.0.0.0", "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
     for k in ("REALESTATE_DATA_DIR", "DATA_DIR", "ALLOW_NON_LOOPBACK_HOST"):
         env.pop(k, None)
     r = subprocess.run(
@@ -261,16 +276,15 @@ def test_real_launch_second_instance_and_graceful_stop(tmp_path: Path) -> None:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    appdata = tmp_path / "AppData"
     env = {
         **os.environ,
-        "APPDATA": str(appdata),
+        **_user_dirs_env(tmp_path),
         "REALESTATE_INSTALLED": "1",
         "PORT": str(port),
         "PYTHONIOENCODING": "utf-8",
         "PYTHONUTF8": "1",
     }
-    for k in ("REALESTATE_DATA_DIR", "DATA_DIR", "APP_SECRET", "HOST", "ALLOW_NON_LOOPBACK_HOST", "UPDATE_URL"):
+    for k in ("REALESTATE_DATA_DIR", "DATA_DIR", "APP_SECRET", "HOST", "ALLOW_NON_LOOPBACK_HOST", "UPDATE_URL", "REALESTATE_LOG"):
         env.pop(k, None)
     flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     first = subprocess.Popen(
@@ -285,7 +299,7 @@ def test_real_launch_second_instance_and_graceful_stop(tmp_path: Path) -> None:
     )
     try:
         assert launcher.wait_for_health(port, timeout=60), "서버가 시작되지 않았습니다"
-        data = appdata / "real-estate"
+        data = default_user_data_dir(environ=env, home=tmp_path / "home")
         assert (data / "app.db").is_file() and (data / ".dev-app-secret").is_file()
         assert json.loads((data / "instance.json").read_text(encoding="utf-8"))["port"] == port
         _check_open_without_login_and_cross_origin_blocked(port)

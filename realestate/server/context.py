@@ -28,7 +28,7 @@ from realestate.server.ai.service import AiService, AiServiceDeps, Semaphore
 from realestate.server.ai.settings import DbSettingsStore, read_stored_compat
 from realestate.server.db import Db, open_db
 from realestate.server.http import HttpConfig
-from realestate.server.narration import NarrationService, PowerShellRunner
+from realestate.server.narration import NarrationService, PowerShellRunner, SayRunner
 from realestate.server.projects import PROJECT_ID_RE, ProjectRepo, ProjectStore, UserFiles
 from realestate.server.render_jobs import RenderCommand, RenderJobs, RenderRunner, subprocess_runner
 from realestate.server.vault import KeyVault, load_app_secret
@@ -60,9 +60,10 @@ class AppConfig:
     youtube_fetch: FetchLike | None = None
     tts_fetch: FetchLike | None = None
     tts_runner: PowerShellRunner | None = None
+    tts_say_runner: SayRunner | None = None
     tts_platform: str | None = None
     network: AiNetwork | None = None
-    # True 이면 Windows 인터넷 옵션의 프록시(PAC)도 따른다 (실제 실행에서만 켠다)
+    # True 이면 운영체제의 시스템 프록시(Windows 인터넷 옵션·macOS 네트워크 설정의 프록시/PAC)도 따른다 (실제 실행에서만 켠다)
     system_proxy: bool = False
     assets_dir: Path | None = None
     samples_dir: Path | None = None
@@ -73,6 +74,8 @@ class AppConfig:
     update_fetch: UpdateFetch | None = None
     update_launch: Callable[[Path], None] | None = None
     update_allow_local_http: bool = False
+    # 업데이트 파일을 고르는 운영체제 키(win32 · darwin-arm64 · darwin-x86_64 …). 없으면 실제 실행 환경 (시험용)
+    update_platform: str | None = None
     # YouTube 연결 콜백이 브라우저를 돌려보낼 설정 화면 주소 ('?youtube=connected' 등이 뒤에 붙는다)
     youtube_return_path: str = "/#/settings"
 
@@ -128,7 +131,12 @@ class AppContext:
         )
         self.store.has_live_uploads = self.youtube.has_live_uploads
         self.narration = NarrationService(
-            cfg.tts_fetch or self.net.fetch, cfg.tts_runner, cfg.tts_platform, tmp_dir=self.tmp_dir, now=self.now
+            cfg.tts_fetch or self.net.fetch,
+            cfg.tts_runner,
+            cfg.tts_platform,
+            tmp_dir=self.tmp_dir,
+            now=self.now,
+            say_run=cfg.tts_say_runner,
         )
         render_concurrency = cfg.render_concurrency if cfg.render_concurrency is not None else int(cfg.env.get("RENDER_CONCURRENCY") or 1)
         runner = cfg.run_render or subprocess_runner(cfg.root, cfg.render_command)
@@ -145,6 +153,7 @@ class AppContext:
             launch=cfg.update_launch,
             shutdown=request_shutdown,
             allow_local_http=cfg.update_allow_local_http,
+            platform=cfg.update_platform,
         )
 
     @classmethod

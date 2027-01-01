@@ -41,7 +41,7 @@ from realestate.ui.update_ui import update_card
 NETWORK_LABEL = {"direct": "직접 연결", "proxy": "고정 프록시 (AI_PROXY_URL)", "pac": "PAC 프록시 (AI_PAC_URL)"}
 NETWORK_EXTRA = (
     " 사내망이면 .env 에 AI_PAC_URL(PAC 주소) 또는 AI_PROXY_URL 을 설정하고, "
-    "사내 인증서 오류(SELF_SIGNED_CERT_IN_CHAIN 등)이면 사내 루트 인증서가 Windows 인증서 저장소에 있는지 확인하거나 AI_CA_BUNDLE 에 인증서 파일(.pem)을 지정해야 합니다."
+    "사내 인증서 오류(SELF_SIGNED_CERT_IN_CHAIN 등)이면 사내 루트 인증서가 Windows 인증서 저장소(macOS 는 키체인)에 있는지 확인하거나 AI_CA_BUNDLE 에 인증서 파일(.pem)을 지정해야 합니다."
 )
 Settings = dict[str, Any]
 

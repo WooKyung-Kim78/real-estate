@@ -21,7 +21,7 @@ import numpy as np
 from numpy.typing import NDArray
 from PIL import Image, ImageDraw, ImageFont
 
-from ..lib.fonts import FONT_OPTIONS, SYSTEM_FONT_CANDIDATES, font_option
+from ..lib.fonts import FONT_OPTIONS, FontSpec, font_option, last_resort_fonts, pick_system_font
 from ..lib.property import property_short_label
 from ..lib.schema import Project
 from ..lib.storyboard import HEIGHT, WIDTH, TimedScene
@@ -57,14 +57,6 @@ BOTTOM_FOOTER = 600
 BOTTOM_CAPTION = 760
 BOTTOM_CARD = 560
 
-# 글꼴에 없는 글자(㎡ 등)를 채우는 마지막 대체 글꼴
-_LAST_RESORT_FONTS = (
-    "C:/Windows/Fonts/NotoSansKR-VF.ttf",
-    "C:/Windows/Fonts/seguisym.ttf",
-    "C:/Windows/Fonts/segoeui.ttf",
-    "C:/Windows/Fonts/arialuni.ttf",
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-)
 _METRIC_SIZE = 1000
 _PIL_LOCK = threading.RLock()
 
@@ -73,11 +65,12 @@ _PIL_LOCK = threading.RLock()
 
 
 class Face:
-    """글꼴 파일 하나. 글자 폭·세로 치수는 1000px 크기에서 한 번 재서 em 단위로 쓴다 (힌팅 때문에 줄어드는 정수 폭을 피한다)."""
+    """글꼴 파일 하나(.ttc 는 면 번호 포함). 글자 폭·세로 치수는 1000px 크기에서 한 번 재서 em 단위로 쓴다 (힌팅 때문에 줄어드는 정수 폭을 피한다)."""
 
-    def __init__(self, path: str) -> None:
+    def __init__(self, path: str, index: int = 0) -> None:
         self.path = path
-        self._metric = ImageFont.truetype(path, _METRIC_SIZE)
+        self.index = index
+        self._metric = ImageFont.truetype(path, _METRIC_SIZE, index=index)
         asc, desc = self._metric.getmetrics()
         self.ascent = asc / _METRIC_SIZE
         self.descent = desc / _METRIC_SIZE
@@ -110,13 +103,13 @@ class Face:
     def pil(self, size: int) -> ImageFont.FreeTypeFont:
         f = self._sizes.get(size)
         if f is None:
-            f = self._sizes[size] = ImageFont.truetype(self.path, size)
+            f = self._sizes[size] = ImageFont.truetype(self.path, size, index=self.index)
         return f
 
 
 @lru_cache(maxsize=64)
-def _face(path: str) -> Face:
-    return Face(path)
+def _face(path: str, index: int = 0) -> Face:
+    return Face(path, index)
 
 
 def _first_existing(paths: Sequence[str | Path]) -> str | None:
@@ -130,25 +123,26 @@ def _first_existing(paths: Sequence[str | Path]) -> str | None:
 def font_faces(font_id: str, bold: bool, assets: str) -> tuple[Face, ...]:
     """CSS font-family 순서와 같다: 선택한 글꼴 파일 → 시스템 한글 폰트 → 마지막 대체.
     글꼴이 400·700 두 굵기뿐이라 600 이상은 굵은 글꼴, 그 밖에는 보통 글꼴을 쓴다.
+    시스템·마지막 대체 글꼴이 .ttc 이면 굵기에 맞는 면 번호를 쓴다 (lib/fonts.py).
     """
-    paths: list[str] = []
+    specs: list[FontSpec] = []
     opt = font_option(font_id)
     for ff in opt.files:
         if (ff.weight >= 600) == bold:
             p = _first_existing([Path(assets) / ff.file])
             if p:
-                paths.append(p)
-    sys_path = _first_existing(SYSTEM_FONT_CANDIDATES[700 if bold else 400])
-    if sys_path:
-        paths.append(sys_path)
-    paths.extend(p for p in _LAST_RESORT_FONTS if os.path.isfile(p))
-    if not paths:
+                specs.append(FontSpec(p))
+    sys_font = pick_system_font(bold)
+    if sys_font:
+        specs.append(sys_font)
+    specs.extend(last_resort_fonts(bold))
+    if not specs:
         raise RuntimeError("영상에 쓸 한글 글꼴을 찾지 못했습니다 (public/fonts 또는 시스템 글꼴)")
-    seen: list[str] = []
-    for p in paths:
-        if p not in seen:
-            seen.append(p)
-    return tuple(_face(p) for p in seen)
+    seen: list[FontSpec] = []
+    for s in specs:
+        if s not in seen:
+            seen.append(s)
+    return tuple(_face(s.path, s.index) for s in seen)
 
 
 def available_fonts(assets: str | Path | None = None) -> list[str]:

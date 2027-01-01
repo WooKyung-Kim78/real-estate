@@ -40,6 +40,14 @@ SHA = hashlib.sha256(PAYLOAD).hexdigest()
 FEED_URL = "https://example.test/real-estate/version.json"
 EXE_URL = "https://github.com/owner/repo/releases/download/v2.1.0/Setup-2.1.0.exe"
 
+_real_platform_key = updater.platform_key
+
+
+@pytest.fixture(autouse=True)
+def _default_to_windows_installer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """기존(Windows 설치 파일) 시험이 어느 운영체제에서 돌려도 같도록, 플랫폼을 주지 않으면 win32 로 본다."""
+    monkeypatch.setattr(updater, "platform_key", lambda platform=None, machine=None: _real_platform_key(platform or "win32", machine))
+
 
 def doc(**over: Any) -> dict[str, Any]:
     d: dict[str, Any] = {

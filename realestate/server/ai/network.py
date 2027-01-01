@@ -5,15 +5,16 @@
   AI_PROXY_URL  고정 프록시 (예: http://proxy.example.com:8080). 없으면 HTTPS_PROXY(http 주소는 HTTP_PROXY)를 따른다.
   NO_PROXY      고정 프록시를 쓰지 않을 호스트 (쉼표 구분, *, 접미사, host:port)
   AI_CA_BUNDLE  추가로 신뢰할 사내 루트 인증서(PEM) 파일. SSL_CERT_FILE / NODE_EXTRA_CA_CERTS 도 같은 용도로 읽는다.
-우선순위: AI_PAC_URL > AI_PROXY_URL > HTTPS_PROXY/HTTP_PROXY > (system_proxy=True 일 때) Windows 시스템 프록시 > 직접 연결.
+우선순위: AI_PAC_URL > AI_PROXY_URL > HTTPS_PROXY/HTTP_PROXY > (system_proxy=True 일 때) Windows·macOS 시스템 프록시 > 직접 연결.
 루프백 주소(127.0.0.1, localhost)는 항상 직접 연결한다.
 
 TypeScript 판과의 차이 (의도적):
 - PAC 해석은 pac-resolver + quickjs-wasi 대신 pypac(PACFile, 내부 JS 엔진 dukpy)을 쓴다.
 - Windows 시스템 프록시: system_proxy=True 이면 레지스트리의 AutoConfigURL(PAC)과 ProxyServer/ProxyOverride 를 읽는다.
+- macOS 시스템 프록시: system_proxy=True 이면 `scutil --proxy` 에서 자동 구성 URL(PAC)과 HTTP/HTTPS 프록시·예외 목록을 읽는다 (macos_proxy.py, 최선 노력).
   WPAD 자동 검색(DNS)은 느리고 불안정해 쓰지 않는다. 필요하면 AI_PAC_URL 로 PAC 주소를 직접 지정한다.
-- 인증서: Node 의 --use-system-ca 에 해당하는 동작을 truststore(Windows 인증서 저장소 사용)로 기본 적용한다.
-  AI_CA_BUNDLE 이 있으면 표준 ssl 기본 컨텍스트(Windows 저장소 포함) + 해당 PEM 을 신뢰한다.
+- 인증서: Node 의 --use-system-ca 에 해당하는 동작을 truststore(Windows 인증서 저장소, macOS 키체인)로 기본 적용한다 (운영체제별 분기 없이
+  truststore 가 알아서 고른다). AI_CA_BUNDLE 이 있으면 표준 ssl 기본 컨텍스트 + 해당 PEM 을 신뢰한다 (이 경우 시스템 저장소는 쓰지 않는다).
 - 한계: SOCKS 프록시와 NTLM/Kerberos 프록시는 지원하지 않는다. 기본 인증은 프록시 주소의 user:pass 로 가능하다.
 """
 
@@ -36,6 +37,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from realestate.lib.ai.types import CaptionError
+from realestate.server.ai.macos_proxy import macos_bypass, read_macos_proxy
 
 NetworkMode = Literal["direct", "proxy", "pac"]
 
@@ -136,7 +138,7 @@ def to_network_error(e: BaseException) -> CaptionError:
             "NETWORK",
             detail,
             f"TLS 인증서를 신뢰하지 못했습니다({code}). 사내 TLS 검사(보안 프록시) 인증서일 가능성이 큽니다. "
-            "사내 루트 인증서를 Windows 인증서 저장소(신뢰할 수 있는 루트 인증 기관)에 설치하거나 "
+            "사내 루트 인증서를 Windows 인증서 저장소(신뢰할 수 있는 루트 인증 기관) 또는 macOS 키체인(신뢰 설정 ‘항상 신뢰’)에 설치하거나 "
             "AI_CA_BUNDLE 로 인증서 파일(PEM)을 지정한 뒤 서버를 다시 시작하세요.",
         )
     if code and code in CONNECT_HINT:
@@ -224,7 +226,7 @@ def _no_proxy_match(host: str, port: int | None, env: Mapping[str, str | None]) 
 
 
 def make_ssl_context(env: Mapping[str, str | None]) -> ssl.SSLContext:
-    """Windows 인증서 저장소를 신뢰하는 TLS 컨텍스트. 사내 TLS 검사 루트 인증서가 저장소에 있으면 그대로 통과한다."""
+    """운영체제 인증서 저장소(Windows 저장소·macOS 키체인)를 신뢰하는 TLS 컨텍스트. 사내 TLS 검사 루트 인증서가 저장소에 있으면 그대로 통과한다."""
     extra = _env_get(env, "AI_CA_BUNDLE", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS")
     if extra:
         try:
@@ -268,8 +270,9 @@ class AiNetwork:
         self._fixed_https = _env_get(env, "AI_PROXY_URL", "HTTPS_PROXY", "https_proxy")
         self._fixed_http = _env_get(env, "AI_PROXY_URL", "HTTP_PROXY", "http_proxy") or self._fixed_https
         self._system_static: dict[str, str] = {}
+        self._system_bypass: Callable[[str], bool] | None = None
         self._system = False
-        if not self._pac_source and not self._fixed_https and not self._fixed_http and system_proxy and sys.platform == "win32":
+        if not self._pac_source and not self._fixed_https and not self._fixed_http and system_proxy and sys.platform in ("win32", "darwin"):
             self._load_system_proxy()
         if self._pac_source:
             self.mode: NetworkMode = "pac"
@@ -286,6 +289,23 @@ class AiNetwork:
         self._pac_lock = threading.Lock()
 
     def _load_system_proxy(self) -> None:
+        if sys.platform == "darwin":
+            self._load_macos_proxy()
+        else:
+            self._load_windows_proxy()
+
+    def _load_macos_proxy(self) -> None:
+        """macOS 네트워크 설정의 자동 프록시 구성(PAC) 또는 웹/보안 웹 프록시를 `scutil --proxy` 로 읽는다."""
+        settings = read_macos_proxy()
+        if settings.pac_url:
+            self._pac_source = settings.pac_url
+            self._system = True
+            return
+        self._system_static = {k: v for k, v in (("http", settings.http), ("https", settings.https)) if v}
+        self._system_bypass = (lambda host: macos_bypass(host, settings)) if self._system_static else None
+        self._system = bool(self._system_static)
+
+    def _load_windows_proxy(self) -> None:
         """Windows 인터넷 옵션의 자동 구성 스크립트(PAC) 또는 수동 프록시를 읽는다."""
         try:
             from pypac.os_settings import autoconfig_url_from_registry
@@ -301,6 +321,7 @@ class AiNetwork:
         except Exception:  # noqa: BLE001 - 레지스트리를 읽지 못하면 시스템 프록시 없이 진행한다
             proxies = {}
         self._system_static = {k: v for k, v in proxies.items() if k in ("http", "https") and v}
+        self._system_bypass = _system_bypass if self._system_static else None
         self._system = bool(self._system_static)
 
     # --- 연결 도구 ---
@@ -395,7 +416,7 @@ class AiNetwork:
         if _no_proxy_match(host, u.port or (443 if u.scheme == "https" else 80), self._env):
             return ProxyChoice("DIRECT")
         if self._system_static:
-            if sys.platform == "win32" and _system_bypass(host):
+            if self._system_bypass is not None and self._system_bypass(host):
                 return ProxyChoice("DIRECT")
             proxy = self._system_static.get("https" if u.scheme == "https" else "http") or self._system_static.get("http")
         else:

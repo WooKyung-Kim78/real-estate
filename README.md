@@ -1,8 +1,8 @@
-# 부동산 매물 쇼츠 제작기 (Windows 설치형)
+# 부동산 매물 쇼츠 제작기 (Windows·Mac 설치형)
 
-개업공인중개사가 의뢰받은 매물(아파트·오피스텔·빌라·상가·토지 등)의 실내 사진(최대 10장)과 확인된 매물 정보로 YouTube Shorts용 세로 영상(1080×1920, 30fps, H.264 MP4 + AAC 소리, 배경 음악·아나운서 음성 선택 가능, 약 45~65초)을 만들고, 아파트는 같은 단지의 **현재 호가**와 **최근 신고 실거래**를 비교해 카드로 넣는 Windows 로컬 앱이다.
+개업공인중개사가 의뢰받은 매물(아파트·오피스텔·빌라·상가·토지 등)의 실내 사진(최대 10장)과 확인된 매물 정보로 YouTube Shorts용 세로 영상(1080×1920, 30fps, H.264 MP4 + AAC 소리, 배경 음악·아나운서 음성 선택 가능, 약 45~65초)을 만들고, 아파트는 같은 단지의 **현재 호가**와 **최근 신고 실거래**를 비교해 카드로 넣는 Windows·Mac 로컬 앱이다.
 
-- 스택: Python 3.11+ · FastAPI(API) + NiceGUI(화면) · SQLite · Pillow + OpenCV + FFmpeg(영상). **Node.js·Chrome·Remotion 은 쓰지 않는다.** 일반 사용자는 `Setup.exe` 로 설치만 하면 되고 파이썬을 따로 설치하지 않는다.
+- 스택: Python 3.11+ · FastAPI(API) + NiceGUI(화면) · SQLite · Pillow + OpenCV + FFmpeg(영상). **Node.js·Chrome·Remotion 은 쓰지 않는다.** 일반 사용자는 Windows 는 `Setup.exe`, Mac 은 `RealEstateShorts.app`(zip/dmg)으로 설치만 하면 되고 파이썬을 따로 설치하지 않는다(Mac 은 1-1장).
 - **로그인 없음(한 사람·한 PC):** 계정·비밀번호·사용자 관리가 없다. 앱을 열면 바로 ‘내 매물’ 화면이고, 이 PC 의 사용자는 항상 하나뿐인 ‘관리자’(설정·AI·YouTube·업데이트 모두 사용 가능)다. 대신 `127.0.0.1` 에만 접속을 받고, 이 PC 의 브라우저에서 열려 있는 **다른 웹사이트가 앱의 주소로 요청을 보내지 못하게** 막는다(9장 ‘보안’).
 - **매물 유형:** 아파트·오피스텔·빌라(다세대)·상가·토지·기타를 지원한다(직거래는 미지원, 검증에서 차단). **유형별 필수 표시 항목은 국토교통부고시 제2024-748호 제5·6조 기준으로 검증**한다(표: [docs/kr-listing-ad-rules.md §3-1](docs/kr-listing-ad-rules.md), 구현: [realestate/lib/property.py](realestate/lib/property.py)). 예: 아파트·오피스텔·빌라는 지번·건물의 동·방·욕실·관리비·주실 기준 방향, 상가는 건축물 용도·욕실(화장실)·**주된 출입구 기준 방향**(방 수·관리비는 생략 가능), 토지는 지목·면적·가격·거래 형태. 아파트가 아닌 유형은 단독주택 여부·용도 분류 같은 앱이 구분하지 못하는 예외가 있어 **검증이 항상 ‘수동 검토 필요’ 경고를 낸다**. **주변 매물 비교 카드는 아파트만** 지원한다(다른 유형은 카드를 생략하고 필수 표시는 유지).
 - 지도는 **제외**. 배경 음악·아나운서 음성은 선택 기능이다(5장 ‘영상 소리’). YouTube 게시는 사용자가 직접 누르는 **비공개 업로드**만 지원한다(8장, 자동·예약 공개 없음).
@@ -10,9 +10,9 @@
 - 이 앱은 광고의 적법성이나 가격의 적정성을 **보증하지 않는다.** 규칙 근거는 [docs/kr-listing-ad-rules.md](docs/kr-listing-ad-rules.md).
 - 제3자 소프트웨어(오픈소스·FFmpeg 등)의 라이선스 고지는 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-목차: 1 설치(일반 사용자) · 2 개발자 실행 · 3 샘플·실거래 CSV · 4 앱 사용 · 5 렌더 엔진·영상 소리 · 6 검증·승인 · 7 AI 사진 설명 · 8 YouTube · 9 보안·매물 상태 · 10 배포·업데이트 운영 · 11 문제 해결 · 12 폴더 구조
+목차: 1 설치(일반 사용자) · 1-1 Mac 설치·사용 · 2 개발자 실행 · 3 샘플·실거래 CSV · 4 앱 사용 · 5 렌더 엔진·영상 소리 · 6 검증·승인 · 7 AI 사진 설명 · 8 YouTube · 9 보안·매물 상태 · 10 배포·업데이트 운영 · 11 문제 해결 · 12 폴더 구조
 
-## 1. 설치 (일반 사용자)
+## 1. 설치 (일반 사용자, Windows)
 
 1. 받은 `RealEstateShorts-Setup-x.y.z.exe` 를 더블클릭한다. 관리자 권한은 필요 없고 `%LOCALAPPDATA%\Programs\RealEstateShorts` 에 설치된다. 바탕 화면 바로 가기는 설치 중 선택할 수 있다.
    - 코드 서명이 없는 설치 파일은 Windows 가 ‘Windows의 PC 보호’(SmartScreen) 경고를 띄울 수 있다. 받은 곳이 믿을 수 있는 곳이면 **추가 정보 → 실행** 을 누른다. 일부 백신이 새 프로그램을 의심할 수 있다.
@@ -38,9 +38,114 @@
 
 **제거:** Windows ‘설정 → 앱’ 에서 제거한다. **제거해도 `%APPDATA%\real-estate` 의 데이터는 지워지지 않는다**(필요 없으면 직접 삭제한다).
 
+## 1-1. Mac 설치·사용 (macOS 12 이상)
+
+Apple 실리콘(M1 이상)과 Intel Mac 모두 지원한다. 앱의 기능·화면은 Windows 판과 같고, 운영체제에 따라 다른 부분(데이터 폴더·글꼴·한국어 음성·업데이트 방식)만 아래에 적었다. **이 판은 Mac 이 없는 환경에서 만들어져 단위 시험과 GitHub Actions(실제 macOS 러너)로만 확인했다. 처음 배포하기 전에 1-1-6의 확인 목록을 실제 Mac 에서 한 번 해 보는 것을 권한다.**
+
+### 1-1-1. 일반 사용자: 설치와 사용
+
+1. 받을 파일을 고른다: `RealEstateShorts-x.y.z-mac-arm64.dmg`(Apple 실리콘) 또는 `RealEstateShorts-x.y.z-mac-x86_64.dmg`(Intel). 모르면 화면 왼쪽 위  메뉴 → ‘이 Mac에 관하여’의 칩/프로세서를 본다. `.zip` 도 같은 앱이 들어 있다(압축을 풀면 `RealEstateShorts.app`).
+2. dmg 를 열어 `RealEstateShorts` 를 옆의 **`Applications`(응용 프로그램)** 폴더로 끌어 놓는다. **반드시 응용 프로그램 폴더로 옮긴 뒤 실행한다**(dmg 안이나 다운로드 폴더에서 바로 열면 앱이 읽기 전용 임시 경로에서 실행되어 나중에 자동 업데이트가 제자리를 바꾸지 못한다).
+3. **처음 실행할 때 Gatekeeper 경고가 뜬다.** 이 앱은 Apple Developer ID 서명·공증을 하지 않은(임시 서명) 상태로 배포되기 때문이다(배포자가 Developer ID 로 서명·공증해 두었다면 경고가 없다, 1-1-3).
+   - macOS 12~14: `RealEstateShorts` 를 **우클릭(또는 Control+클릭) → 열기 → 열기**.
+   - macOS 15(Sequoia) 이상: 한 번 더블클릭해 경고를 닫은 뒤 **시스템 설정 → 개인정보 보호 및 보안 → 아래쪽 ‘그래도 열기’** 를 누르고 암호(또는 Touch ID)를 입력한다.
+   - 그래도 “손상되었기 때문에 열 수 없습니다” 라면 터미널에서 `xattr -dr com.apple.quarantine /Applications/RealEstateShorts.app` 를 한 번 실행한다.
+4. 실행하면 Dock 에 앱 아이콘이 나타나고 잠시 뒤 **기본 브라우저에 앱 화면이 열린다**(창이 따로 없고 화면은 브라우저다). 로그인 없이 바로 ‘내 매물’ 화면이 나온다. 접속 주소는 Windows 판과 같다(`127.0.0.1`, 기본 포트 8787, 사용 중이면 다음 빈 포트). 한 Mac 사용자 계정에서 하나만 실행된다.
+5. **끝내려면:** 설정 화면 ‘프로그램 정보 / 업데이트’ 카드의 **[프로그램 종료]** 를 누르거나 Dock 의 앱 아이콘을 우클릭 → 종료(Dock 종료에 반응이 없으면 [프로그램 종료] 버튼을 쓴다). 영상을 만드는 중이었다면 중단된다. 앱이 이미 실행 중일 때 Finder 에서 앱을 또 열면 새 창이 뜨지 않으니, 브라우저에서 `http://127.0.0.1:8787`(포트가 다르면 로그 파일 첫머리의 주소)을 직접 연다.
+6. **데이터 위치:** `~/Library/Application Support/real-estate` (Finder → 이동 → 폴더로 이동… (Shift+Cmd+G)에 붙여 넣으면 열린다). 안의 파일은 1장의 표와 같다(`app.db`, `users/local/`, `.dev-app-secret`, `.env` …). **백업·이전:** 앱을 완전히 끝낸 뒤 이 폴더 전체를 복사해 새 Mac 의 같은 위치에 덮어쓴다(`.dev-app-secret` 포함). 선택 설정 파일은 같은 폴더의 `.env`([.env.example](.env.example) 참고).
+7. **로그:** 창이 없으므로 앱의 출력은 `~/Library/Logs/real-estate/real-estate.log` 에 쌓인다(5MB 를 넘으면 `real-estate.log.1` 로 넘김. ‘콘솔’ 앱으로도 볼 수 있다). 시작하지 못하면 이 파일 경로를 알리는 대화상자가 뜬다. 업데이트 도우미의 기록은 같은 폴더의 `update.log`.
+8. **영상 글씨체:** `public/fonts` 의 빙그레 삼양체가 없으면 ‘애플 SD 산돌고딕 Neo’(없으면 AppleGothic → Nanum Gothic → …)로 대체되며 ㎡ 같은 기호는 Arial Unicode/Apple Symbols 로 채워진다(5장).
+9. **한국어 아나운서 음성:** 시스템 설정 → 손쉬운 사용 → 음성 콘텐츠 → 시스템 음성 → **음성 관리…** 에서 한국어 음성(예: Yuna)을 내려받는다. 앱의 ‘영상 소리 → 목소리’ 목록에 `… (내 Mac 한국어 음성)` 으로 나타나며, macOS 의 `say` 명령으로 이 Mac 안에서만 합성한다(낭독문이 밖으로 나가지 않고 OpenAI 전송 확인도 필요 없다). 앱을 켠 채로 음성을 새로 내려받았다면 앱을 다시 시작해야 목록에 나타난다.
+10. **네트워크:** AI·Google 호출은 macOS 키체인의 인증서와 ‘시스템 설정 → 네트워크’의 프록시·자동 프록시 구성(PAC)을 자동으로 따른다(7-5). 사내 루트 인증서는 키체인(시스템 또는 로그인)에 넣고 ‘항상 신뢰’로 두면 된다.
+11. **업데이트:** 1장과 같이 [업데이트]를 눌러야 시작된다. Mac 에서는 새 `.zip` 을 내려받아 SHA-256(과 서명)을 확인하고, 앱이 종료되면 작은 도우미가 `RealEstateShorts.app` 을 새 것으로 바꾼 뒤(이전 앱은 백업으로 두었다가 성공하면 지운다) 자동으로 다시 연다. **실패하면 이전 버전으로 되돌리고 이전 앱을 다시 연다**(`update.log` 에 원인). 앱을 응용 프로그램 폴더가 아닌 곳(dmg 안, 다운로드 폴더의 격리 경로)에서 실행 중이면 `/Applications` 에 새로 설치한다. 앱이 있는 폴더에 쓸 권한이 없으면 안내 메시지가 나온다.
+12. **제거:** `응용 프로그램` 의 `RealEstateShorts` 를 휴지통으로 옮긴다. **데이터 폴더(`~/Library/Application Support/real-estate`)는 지워지지 않는다.**
+
+### 1-1-2. 개발자 실행 (소스에서, Mac)
+
+필요: Python 3.11 이상(`brew install python@3.13` 또는 <https://www.python.org/downloads/>). FFmpeg 는 `imageio-ffmpeg` 패키지에 macOS 실행 파일이 들어 있다.
+
+```bash
+chmod +x 설치.command 실행.command   # 처음 한 번 (ZIP 으로 받으면 실행 권한이 없다)
+bash 설치.command                     # 또는 Finder 에서 더블클릭 (경고가 뜨면 우클릭 → 열기)
+bash 실행.command                     # .venv/bin/python -m realestate . 옵션은 그대로 붙일 수 있다: bash 실행.command --no-browser --port 8899
+```
+
+`설치.command` 는 Python 3.11+ 를 찾고(`python3.13` → `3.12` → `3.11` → `python3`, Homebrew·python.org 위치 포함; 없으면 Homebrew 가 있을 때 `brew install python@3.13` 를 제안하고 없으면 python.org 주소를 알려 준다) `.venv` 를 만들어 `pip install -e .` 하고 `.env` 가 없으면 `.env.example` 을 복사한다. 터미널에서 직접 하려면:
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -e ".[dev]"
+cp .env.example .env
+.venv/bin/python -m realestate
+.venv/bin/python -m pytest -q -p no:cacheprovider
+.venv/bin/python -m ruff check .
+```
+
+개발 실행은 데이터를 저장소의 `data/`, 설정을 프로젝트 루트의 `.env` 에 둔다. 설치판 방식(`~/Library/Application Support/real-estate`)으로 시험하려면 `REALESTATE_INSTALLED=1` 을 준다.
+
+### 1-1-3. Mac 앱 빌드 (Mac 에서)
+
+```bash
+bash packaging/build-mac.sh          # .venv 준비 → pip install -e ".[build]" → 아이콘(.icns) → PyInstaller → 서명 → zip·dmg·sha256
+```
+
+- 결과: `dist/RealEstateShorts.app`, 업데이트용 `dist/RealEstateShorts-<버전>-mac-<arm64|x86_64>.zip`(`ditto -c -k --keepParent`), 처음 설치용 `….dmg`(`hdiutil`), 각 파일의 `.sha256`. 빌드한 Mac 의 CPU 용만 만들어진다(Apple 실리콘에서 Intel 용을 만들려면 모든 의존 패키지에 x86_64 wheel 이 필요해 지원하지 않는다. CI 가 Intel 러너로 따로 만든다).
+- **서명:** 환경 변수가 없으면 임시(ad-hoc) 서명(`codesign --force --deep --sign -`)만 한다. Apple Silicon 에서 실행되게 하는 최소한의 서명이며 개발자 신원을 보증하지 않아 1-1-1 의 우클릭 → 열기(또는 ‘그래도 열기’)가 필요하다.
+- **Developer ID 서명 + 공증(선택, Apple Developer Program 유료 계정 필요):** 환경 변수로 켠다. 없으면 건너뛰므로 스크립트는 환경 변수 없이도 동작한다.
+  ```bash
+  export CODESIGN_IDENTITY="Developer ID Application: 이름 (TEAMID)"
+  xcrun notarytool store-credentials "re-notary" --apple-id "you@example.com" --team-id TEAMID --password "앱 암호"
+  export NOTARY_PROFILE="re-notary"          # 또는 APPLE_ID + APPLE_TEAM_ID + APPLE_APP_PASSWORD
+  bash packaging/build-mac.sh                # 번들 안의 모든 Mach-O 를 안쪽부터 codesign --options runtime 으로 서명 → notarytool submit --wait → stapler staple → zip·dmg
+  ```
+  (`packaging/entitlements.plist` 를 쓴다. 공증을 받으면 사용자는 경고 없이 더블클릭으로 열 수 있다.)
+- **FFmpeg:** `imageio-ffmpeg` 의 macOS 실행 파일(Apple 실리콘/Intel 빌드에 맞는 것)이 앱에 들어가고, 스크립트가 로그에 경로·`ffmpeg -version`·CPU 종류를 남기며 실행 권한과 서명을 확인한다. 다른 FFmpeg 를 쓰려면 환경 변수 `FFMPEG_BIN`. **이 macOS FFmpeg 의 라이선스(GPL 여부)는 CI 로그의 `ffmpeg -version` 에서 확인해야 하며**, [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 2-1 에 적힌 값은 Windows 빌드 기준이다.
+- **version.json 까지 한 번에:** `INSTALLER_URL_BASE=https://github.com/<계정>/<저장소>/releases/download/v<버전> NOTES="변경 내용" bash packaging/build-mac.sh` (`UPDATE_PRIVATE_KEY_FILE` 로 서명 키). 같은 버전의 `dist/version.json` 이 이미 있으면 이 CPU 항목만 합친다.
+- 로컬에서 스크립트 문법만 확인하려면 `bash -n packaging/build-mac.sh`(Mac 이 아니어도 된다. 실제 빌드는 macOS 에서만 된다).
+
+### 1-1-4. GitHub Actions 로 빌드 (Mac 이 없을 때)
+
+[`.github/workflows/build-mac.yml`](.github/workflows/build-mac.yml) 은 **수동 실행(workflow_dispatch)과 `v*` 태그에서만** 돈다(푸시마다 돌지 않는다).
+
+- 저장소의 Actions 탭 → `build-mac` → Run workflow, 또는 `git tag v2.1.0 && git push origin v2.1.0`(태그와 `realestate/version.py` 의 버전이 같아야 한다).
+- 작업 두 개(Apple 실리콘 `macos-14`, Intel `macos-15-intel`)가 각각 전체 시험(`pytest`)·`ruff`·`packaging/build-mac.sh` 를 돌리고, **빌드한 앱을 직접 띄워 스모크 시험**(`/api/health`, `/listings`, `--run-module realestate.cli.render` 로 샘플 영상 렌더, 번들 FFmpeg 실행)까지 한다. 로그에서 ‘번들될 FFmpeg 정보’ 단계의 `ffmpeg -version` 으로 FFmpeg 빌드 옵션을 확인할 수 있다.
+- 결과 `zip`·`dmg`·`.sha256` 은 실행의 **Artifacts**(`RealEstateShorts-mac-arm64`, `RealEstateShorts-mac-x86_64`)에서 받는다. 태그로 돌린 경우 `release` 작업이 두 CPU 용 `version.json` 을 만들고(저장소 Secret `UPDATE_PRIVATE_KEY` 가 있으면 서명) GitHub Release 에 zip·dmg·sha256·version.json 을 붙인다. Intel 러너(`macos-15-intel`)는 GitHub 이 2027년 8월까지만 제공한다.
+- 시험만 하려면 [`.github/workflows/test.yml`](.github/workflows/test.yml)(수동 실행 전용)이 ubuntu·windows·macos-14 에서 `pytest`+`ruff` 를 돌린다.
+
+### 1-1-5. 업데이트 피드(version.json)의 플랫폼별 설치 파일
+
+`version.json` 은 운영체제·CPU 별 파일을 `installers` 에 둔다. **예전 형식의 `installer`(Windows 설치 파일 하나)도 그대로 읽는다**(Windows 는 `installers.win32` 가 없으면 `installer` 를 쓴다).
+
+```json
+{
+  "version": "2.1.0",
+  "notes": ["Mac 지원 추가"],
+  "installer": { "url": "https://…/RealEstateShorts-Setup-2.1.0.exe", "sha256": "…", "size": 123 },
+  "installers": {
+    "win32":         { "url": "https://…/RealEstateShorts-Setup-2.1.0.exe",        "sha256": "…", "size": 123, "signature": "…" },
+    "darwin-arm64":  { "url": "https://…/RealEstateShorts-2.1.0-mac-arm64.zip",    "sha256": "…", "size": 456, "signature": "…" },
+    "darwin-x86_64": { "url": "https://…/RealEstateShorts-2.1.0-mac-x86_64.zip",   "sha256": "…", "size": 456, "signature": "…" }
+  }
+}
+```
+
+- 앱은 자기 운영체제·CPU(`platform.machine()`; Rosetta 로 실행 중이면 실행 중인 빌드의 CPU) 키를 찾는다. Mac 용 항목이 없으면 “이 컴퓨터(Mac)용 설치 파일이 없습니다” 로 안내한다. `darwin`(두 CPU 공용)도 받는다. Mac 항목은 `.zip`(권장, 자동 업데이트) 또는 `.dmg` 주소여야 하고 https 여야 한다. SHA-256·서명 검증은 Windows 와 같다.
+- 만들기(여러 운영체제를 한 파일로, `--merge` 는 같은 버전 파일에 이번 항목만 덧씌움):
+  ```bash
+  python tools/make_version_json.py --version 2.1.0 --notes "변경 내용" [--private-key update-private.pem] \
+      --windows dist/installer/RealEstateShorts-Setup-2.1.0.exe --windows-url https://…/RealEstateShorts-Setup-2.1.0.exe \
+      --mac-arm64 dist/RealEstateShorts-2.1.0-mac-arm64.zip --mac-arm64-url https://…/RealEstateShorts-2.1.0-mac-arm64.zip \
+      --mac-x86_64 dist/RealEstateShorts-2.1.0-mac-x86_64.zip --mac-x86_64-url https://…/RealEstateShorts-2.1.0-mac-x86_64.zip
+  ```
+- **Windows 만 쓰던 앱(이 버전보다 오래된 앱)은 `installer` 만 읽는다.** 같은 버전에 Windows 파일도 넣어 `installer` 가 남게 하거나, Mac 만 새 버전으로 올릴 때는 Windows 사용자가 “설치 파일 항목이 없습니다” 로 보게 될 수 있음을 알고 올린다.
+
+### 1-1-6. 처음 배포 전 실제 Mac 에서 확인할 것
+
+CI 는 앱이 실행·렌더되는 것까지만 본다. 아래는 사람이 직접 확인한다: ① 임시 서명 앱이 우클릭 → 열기(또는 ‘그래도 열기’)로 열리는가, 브라우저가 자동으로 열리는가 ② Dock 종료·[프로그램 종료] 버튼으로 끝나고 렌더 중이었다면 FFmpeg 까지 정리되는가 ③ 로그 파일이 `~/Library/Logs/real-estate/` 에 생기는가 ④ 영상 글씨가 애플 SD 산돌고딕 Neo 굵기(보통/굵게)대로 나오고 ㎡ 가 깨지지 않는가 ⑤ 한국어 음성(Yuna)이 목록에 나오고 ‘음성 만들기’ 후 렌더에 소리가 들어가는가 ⑥ 이전 버전 앱에서 [업데이트] → 앱이 교체되고 다시 열리는가(응용 프로그램 폴더) ⑦ 사내망이면 프록시·인증서 동작.
+
 ## 2. 개발자 실행 (소스에서)
 
-필요: Windows, Python 3.11 이상(없으면 `설치.bat` 이 WinGet 으로 Python 3.13 설치를 제안한다). FFmpeg 는 `imageio-ffmpeg` 패키지에 들어 있어 따로 설치하지 않는다.
+필요: Windows(Mac 은 위 1-1-2), Python 3.11 이상(없으면 `설치.bat` 이 WinGet 으로 Python 3.13 설치를 제안한다). FFmpeg 는 `imageio-ffmpeg` 패키지에 들어 있어 따로 설치하지 않는다.
 
 **더블클릭으로:**
 
@@ -64,7 +169,7 @@ Copy-Item .env.example .env                           # 선택. 필요한 줄만
 **테스트·정적 검사:**
 
 ```powershell
-.\.venv\Scripts\python -m pytest -q -p no:cacheprovider     # 모의 네트워크로 약 530개 시험 (몇 분)
+.\.venv\Scripts\python -m pytest -q -p no:cacheprovider     # 모의 네트워크로 약 630개 시험 (몇 분)
 .\.venv\Scripts\python -m ruff check .
 ```
 
@@ -164,12 +269,13 @@ powershell -File scripts\measure-render-py.ps1 -Project samples\project-with-com
 
 **사진 자막:** 사진 자막은 배지 배경 없이 글씨만, 가운데 정렬(62px)로 나온다.
 
-**글씨체:** 기본은 **빙그레 삼양체**이고, 미리보기 탭의 **‘영상 글씨체’** 에서 매물마다 ‘빙그레 삼양체’ / ‘시스템 고딕(맑은 고딕 → Noto Sans KR)’ 중에서 고를 수 있다(승인 대상 버전에는 포함되지 않는 표시 방식). 외부 웹폰트는 내려받지 않는다. **빙그레 삼양체 설치:** 글꼴 파일(`BinggraeSamanco.ttf`, `BinggraeSamanco-Bold.ttf`, 각 약 8.7MB)을 `public/fonts/` 에 둔다. 이 파일들은 **라이선스를 확인하기 전에는 Git 에 올리지 않도록** `.gitignore` 에 제외해 두었다(빙그레 서체의 사용·재배포 조건은 제공처에서 확인한다). 파일이 없으면 시스템 고딕으로 대체된다. **`packaging\build.ps1` 로 설치 파일을 만들 때 `public\fonts` 에 글꼴이 있으면 설치 파일에 포함되어 사용자에게 배포되므로, 재배포가 허용되는지 먼저 확인한다.** 글씨체를 더 추가하려면 [realestate/lib/fonts.py](realestate/lib/fonts.py) 의 `FONT_OPTIONS` 에 항목을 넣는다.
+**글씨체:** 기본은 **빙그레 삼양체**이고, 미리보기 탭의 **‘영상 글씨체’** 에서 매물마다 ‘빙그레 삼양체’ / ‘시스템 고딕(맑은 고딕 → 애플 SD 산돌고딕 Neo → Noto Sans KR)’ 중에서 고를 수 있다(승인 대상 버전에는 포함되지 않는 표시 방식). 외부 웹폰트는 내려받지 않는다. **빙그레 삼양체 설치:** 글꼴 파일(`BinggraeSamanco.ttf`, `BinggraeSamanco-Bold.ttf`, 각 약 8.7MB)을 `public/fonts/` 에 둔다. 이 파일들은 **라이선스를 확인하기 전에는 Git 에 올리지 않도록** `.gitignore` 에 제외해 두었다(빙그레 서체의 사용·재배포 조건은 제공처에서 확인한다). 파일이 없으면 시스템 고딕으로 대체된다. **`packaging\build.ps1` 로 설치 파일을 만들 때 `public\fonts` 에 글꼴이 있으면 설치 파일에 포함되어 사용자에게 배포되므로, 재배포가 허용되는지 먼저 확인한다.** 글씨체를 더 추가하려면 [realestate/lib/fonts.py](realestate/lib/fonts.py) 의 `FONT_OPTIONS` 에 항목을 넣는다.
 
 **영상 소리 (미리보기 탭 → ‘영상 소리’):**
 - **배경 음악:** `public/music` 의 mp3/wav/m4a/ogg 중에서 고르고 볼륨을 정한다(기본 18%, 영상 길이만큼 반복하고 처음·끝은 부드럽게 줄임, 음성이 있으면 한 단계 낮춤). 기본으로 들어 있는 `bright-morning.wav`, `calm-evening.wav` 는 **코드로 직접 합성한 단순한 곡**이라(`python -m realestate.cli.make_music` 으로 다시 만들 수 있음) 저작권 문제는 없지만 작곡된 음악 수준은 아니다. 더 좋은 음악은 **사용 권한이 확인된** 파일을 `public/music` 에 넣으면 목록에 나타난다(저작권이 있는 음악은 권한 확인 없이 쓰지 말 것). 설치판에서는 설치 폴더의 `_internal\public\music` 에 넣을 수 있지만 업데이트하면 설치 파일에 든 내용으로 바뀐다(계속 쓸 음악은 배포자가 설치 파일을 빌드할 때 `public\music` 에 넣는다).
-- **아나운서 음성:** 화면에 나오는 사실(인트로·사진 라벨/자막·거래 조건·매물 상세·승인된 비교 카드·중개사무소)만 장면별로 짧게 읽는다. 새 문구(우위·확정 표현)를 만들지 않으며, 소재지·사용승인일 등 긴 항목과 괄호 보충 설명은 읽지 않고 화면으로 보여 준다. 목소리는 두 가지다.
+- **아나운서 음성:** 화면에 나오는 사실(인트로·사진 라벨/자막·거래 조건·매물 상세·승인된 비교 카드·중개사무소)만 장면별로 짧게 읽는다. 새 문구(우위·확정 표현)를 만들지 않으며, 소재지·사용승인일 등 긴 항목과 괄호 보충 설명은 읽지 않고 화면으로 보여 준다. 목소리는 세 가지다.
   - **내 PC 한국어 음성**(Windows 의 Microsoft Heami 등): 로컬에서만 합성하며 데이터가 밖으로 나가지 않는다. Windows 에서만 되고, 한국어 음성이 설치되어 있어야 한다.
+  - **내 Mac 한국어 음성**(macOS 의 Yuna 등, `say:<음성 이름>`): macOS 의 `/usr/bin/say` 로 AIFF 를 만들고 FFmpeg 로 WAV 로 바꾼다. 로컬에서만 합성하며 데이터가 밖으로 나가지 않는다. 시스템 설정 → 손쉬운 사용 → 음성 콘텐츠 → 시스템 음성 → 음성 관리에서 한국어 음성을 설치해야 한다(없으면 ‘설치된 한국어 음성이 없습니다’ 로 안내).
   - **OpenAI 음성**: 사용자 본인의 OpenAI 키로 낭독문(주소·금액·중개사무소명·연락처 포함)을 OpenAI 로 보낸다. 처음 한 번 전송 확인이 필요하다. (사내망에서 api.openai.com 이 막혀 있으면 쓸 수 없다. 이 경로는 모의 테스트만 했고 실제 호출은 확인하지 못했다.)
 - **‘음성 만들기’** 를 눌러 장면별 음성을 **미리 합성해 저장**한다. 미리보기와 MP4 렌더 중에는 음성 합성을 호출하지 않는다. 음성은 낭독문+목소리의 해시로 매칭되어, 매물 정보·자막이 바뀐 장면은 소리 없이 나오고 경고가 표시되니 ‘음성 만들기’를 다시 누른다. 음성이 있는 장면은 음성이 끝날 때까지 길이가 늘어나서 영상이 45~55초 권장 길이를 넘을 수 있다(보통 60~70초, Shorts 한도 3분 이내).
 - 소리 설정은 승인 대상 버전에 포함되지 않는다(바꿔도 승인이 무효화되지 않음). 음악·음성 파일이 없으면 렌더가 실패하지 않고 그 소리만 빼고 렌더한다.
@@ -243,7 +349,7 @@ OpenAI SDK 호환 **Chat Completions** 형식(`POST {베이스 URL}/chat/complet
 
 ### 7-5. 사내망(PAC 프록시)·인증서 설정
 
-AI 공급자·Google 호출은 **Windows 인터넷 옵션의 프록시/자동 구성 스크립트(PAC)를 자동으로 따르고, 사내 TLS 검사 인증서도 Windows 인증서 저장소(`truststore`)로 처리**한다. 대부분은 아무 설정도 필요 없다. 설정 화면에 현재 경로(직접 연결 / 고정 프록시 / PAC)가 표시된다. 자동으로 안 될 때만 `.env`(설치판은 `%APPDATA%\real-estate\.env`)에 아래를 적고 앱을 다시 시작한다.
+AI 공급자·Google 호출은 **운영체제의 프록시/자동 구성 스크립트(PAC)를 자동으로 따르고, 사내 TLS 검사 인증서도 운영체제 인증서 저장소(`truststore`: Windows 인증서 저장소, macOS 키체인)로 처리**한다. 대부분은 아무 설정도 필요 없다. 설정 화면에 현재 경로(직접 연결 / 고정 프록시 / PAC)가 표시된다. 자동으로 안 될 때만 `.env`(설치판은 Windows `%APPDATA%\real-estate\.env`, Mac `~/Library/Application Support/real-estate/.env`)에 아래를 적고 앱을 다시 시작한다.
 
 ```powershell
 # PAC 주소 확인 (Windows 인터넷 옵션의 '자동 구성 스크립트'에 해당)
@@ -257,7 +363,8 @@ AI_PAC_URL=http://wpad.example.com/proxy.pac
 # Windows 인증서 저장소에 없는 사내 인증서 파일(PEM)이면:  AI_CA_BUNDLE=C:\certs\corp-root-ca.pem
 ```
 
-- 우선순위: `AI_PAC_URL` > `AI_PROXY_URL` > `HTTPS_PROXY`/`HTTP_PROXY` > Windows 시스템 설정 > 직접 연결. 루프백 주소(127.0.0.1, localhost)는 항상 직접 연결한다.
+- 우선순위: `AI_PAC_URL` > `AI_PROXY_URL` > `HTTPS_PROXY`/`HTTP_PROXY` > 운영체제 시스템 설정(Windows 인터넷 옵션, macOS 네트워크 설정) > 직접 연결. 루프백 주소(127.0.0.1, localhost)는 항상 직접 연결한다.
+- **macOS:** ‘시스템 설정 → 네트워크 → (연결) → 세부 사항… → 프록시’ 의 자동 프록시 구성(PAC URL)과 웹·보안 웹 프록시, ‘프록시 설정 예외’ 목록을 `scutil --proxy` 로 읽는다(읽지 못하면 직접 연결). PAC 주소 확인: `scutil --proxy | grep ProxyAutoConfigURLString`. 사내 루트 인증서는 키체인 접근에서 시스템/로그인 키체인에 넣고 ‘항상 신뢰’로 설정한다(파일로 지정하려면 `AI_CA_BUNDLE=/path/corp-root-ca.pem`, 이때는 키체인을 쓰지 않는다).
 - PAC는 요청 주소마다 평가하고 10분간 캐시한다. 반환값이 여러 개면(`PROXY a; PROXY b; DIRECT`) 순서대로 시도하며 연결에 실패하면 다음으로 넘어간다.
 - 프록시에 기본 인증이 필요하면 `http://사용자:비밀번호@host:port` 형식을 쓸 수 있다(로그·화면에는 표시되지 않음).
 - **지원하지 않는 것:** SOCKS 프록시, NTLM/Kerberos(통합 Windows 인증) 프록시. PAC가 SOCKS만 반환하면 `PAC_UNSUPPORTED` 로 안내된다. 인증이 필요한 사내 프록시라면 로컬 인증 프록시(예: Px, CNTLM)를 `AI_PROXY_URL` 로 지정하는 방법이 있다.
@@ -271,7 +378,7 @@ AI_PAC_URL=http://wpad.example.com/proxy.pac
 | 인증에 실패했습니다 | 키 오타·폐기 여부, 프로젝트의 모델 사용 권한 확인 |
 | 모델을 사용할 수 없습니다 | 설정의 모델 ID 확인(계정에서 쓸 수 있는 모델로 변경) 후 연결 테스트 |
 | 사용량 제한에 도달했습니다 | 잠시 후 재시도, 요청 한도·결제 한도 확인 |
-| 네트워크 오류 / 시간 초과 | 인터넷·프록시·방화벽 확인 후 재시도. 사내망이면 7-5 (`AI_PAC_URL`). `SELF_SIGNED_CERT_IN_CHAIN` 등 인증서 오류는 사내 루트 인증서가 Windows 인증서 저장소에 있는지 또는 `AI_CA_BUNDLE` 를 확인 |
+| 네트워크 오류 / 시간 초과 | 인터넷·프록시·방화벽 확인 후 재시도. 사내망이면 7-5 (`AI_PAC_URL`). `SELF_SIGNED_CERT_IN_CHAIN` 등 인증서 오류는 사내 루트 인증서가 Windows 인증서 저장소(Mac: 키체인)에 있는지 또는 `AI_CA_BUNDLE` 를 확인 |
 | 모델 응답이 요구한 형식과 달라 사용할 수 없습니다 | 다시 생성하거나 직접 작성 (자막은 공백 포함 30자 이하 한 문장이어야 함) |
 | 외부 전송 조건을 충족하지 않습니다 | 위의 ‘사진 확인’(개인정보 검토) 체크, 개인정보가 보이는 사진은 가린 사본 업로드·검토 후 ‘AI 분석’ → 전송 동의 창에서 ‘전송 동의하고 분석’ |
 | 확인 필요 초안 | 사진과 대조해 ‘검토했음’ 체크 후 적용하거나 직접 수정 |
@@ -334,7 +441,7 @@ AI_PAC_URL=http://wpad.example.com/proxy.pac
 
 ## 10. 배포·업데이트 운영 (개발자·운영자용)
 
-구성: **설치 파일(`RealEstateShorts-Setup-x.y.z.exe`)은 GitHub Releases 에, 업데이트 안내 파일(`version.json`, 수 KB)만 Cafe24 호스팅에** 둔다. 앱은 `version.json` 의 https 주소를 확인해 새 버전이 있으면 GitHub Releases 의 설치 파일을 내려받는다.
+구성: **설치 파일(`RealEstateShorts-Setup-x.y.z.exe`, Mac 은 `RealEstateShorts-x.y.z-mac-<arm64|x86_64>.zip/.dmg`)은 GitHub Releases 에, 업데이트 안내 파일(`version.json`, 수 KB)만 Cafe24 호스팅에** 둔다. 앱은 `version.json` 의 https 주소를 확인해 새 버전이 있으면 GitHub Releases 의 설치 파일을 내려받는다. **Mac 앱의 빌드·CI·플랫폼별 version.json 은 1-1-3 ~ 1-1-5.**
 
 > **Cafe24 ‘뉴아우토반’(‘save’ 요금제) 호스팅은 정적 파일만 올릴 수 있다.** 이 앱을 서버에서 실행하거나 영상을 만들 수는 없다. `version.json` 한 파일을 올리는 용도로만 쓴다. 앱은 각 사용자의 Windows PC에서 실행된다.
 
@@ -366,7 +473,7 @@ AI_PAC_URL=http://wpad.example.com/proxy.pac
 ### 10-3. 앱이 업데이트 주소를 알게 하기 (`UPDATE_URL`)
 
 - **권장(배포판 고정):** `realestate\version.py` 의 `DEFAULT_UPDATE_URL = "https://내도메인.co.kr/real-estate/version.json"` 을 채우고 빌드한다. 사용자는 아무 설정도 하지 않는다.
-- 또는 사용자 PC의 `%APPDATA%\real-estate\.env` 에 `UPDATE_URL=https://내도메인.co.kr/real-estate/version.json` 를 적는다(이 값이 `DEFAULT_UPDATE_URL` 보다 우선).
+- 또는 사용자 PC의 `%APPDATA%\real-estate\.env`(Mac: `~/Library/Application Support/real-estate/.env`)에 `UPDATE_URL=https://내도메인.co.kr/real-estate/version.json` 를 적는다(이 값이 `DEFAULT_UPDATE_URL` 보다 우선).
 - 주소가 비어 있으면 업데이트 기능은 화면에서 숨겨진다. 앱은 시작 직후와 이후 12시간마다 자동으로 확인하며 설정 화면의 ‘프로그램 정보 / 업데이트’에서 바로 확인할 수도 있다. 업데이트는 [업데이트] 버튼을 눌러야 시작되고, 내려받은 파일을 검증한 뒤 설치 프로그램(`/SILENT`)을 실행하고 앱은 종료되며 설치가 끝나면 다시 시작된다. `minVersion` 은 ‘필수 업데이트’ 표시만 하며 강제 설치는 하지 않는다.
 
 ### 10-4. 서명 키 (권장, 처음 배포하기 전에 한 번)
@@ -401,13 +508,17 @@ AI_PAC_URL=http://wpad.example.com/proxy.pac
 | 시작하자마자 “설정 오류: …” 로 끝난다 | 메시지대로 `.env` 를 고친다. 예: `APP_SECRET` 이 32자 미만, 루프백이 아닌 `HOST`(9장), 로그인이 있던 이전 버전의 `app.db`(“이전 버전의 데이터베이스” — `app.db*`·`users\` 를 옮기거나 지운다) |
 | 화면이 “허용되지 않은 주소입니다”(BAD_HOST)로 나온다 | 주소창의 주소가 `http://127.0.0.1:포트` 또는 `http://localhost:포트` 가 아니다. 그 주소로 접속한다(9장) |
 | 설치할 때 Windows 경고(SmartScreen)가 뜬다 | 코드 서명이 없는 설치 파일의 일반적인 경고다. 추가 정보 → 실행. 백신이 막으면 예외로 허용하거나 배포자에게 문의한다 |
+| Mac 에서 “확인되지 않은 개발자” / “손상되었기 때문에 열 수 없습니다” | Developer ID 서명·공증을 하지 않은 앱의 Gatekeeper 경고다. 우클릭 → 열기(macOS 15 는 시스템 설정 → 개인정보 보호 및 보안 → 그래도 열기). 안 되면 `xattr -dr com.apple.quarantine /Applications/RealEstateShorts.app` (1-1-1) |
+| Mac 에서 앱을 열었는데 아무 창도 안 뜬다 | 화면은 브라우저에 열린다(잠시 걸릴 수 있다). 안 열리면 `http://127.0.0.1:8787` 을 직접 연다. 계속 안 되면 `~/Library/Logs/real-estate/real-estate.log` 를 확인한다 |
+| Mac 에서 ‘내 Mac 한국어 음성’이 없다 / ‘설치된 한국어 음성이 없습니다’ | 시스템 설정 → 손쉬운 사용 → 음성 콘텐츠 → 시스템 음성 → 음성 관리에서 한국어 음성(Yuna 등)을 내려받고 앱을 다시 시작한다 |
+| Mac 에서 업데이트 뒤 이전 버전으로 남는다 | `~/Library/Logs/real-estate/update.log` 를 본다. 앱이 있는 폴더(보통 /Applications)에 쓸 권한이 없거나 앱이 dmg 안에서 실행 중이면 실패한다. 앱을 `응용 프로그램` 폴더로 옮겨 다시 시도한다(실패하면 이전 버전으로 되돌리고 다시 연다) |
 | 영상 글씨가 다른 글꼴로 나온다 | `public\fonts` 에 `BinggraeSamanco*.ttf` 가 없어 시스템 고딕으로 대체된 것이다(5장). 설치판은 배포자가 글꼴을 넣고 빌드해야 한다 |
 | 렌더가 느리거나 메모리가 부족하다 | 다른 프로그램을 끄고, `RENDER_ENCODE_THREADS=2`, `RENDER_FRAME_CONCURRENCY=1`, `RENDER_INTERPOLATOR=bilinear` 로 낮춰 본다(5장). 렌더는 한 번에 한 건만 돈다(`RENDER_CONCURRENCY=1`) |
-| 영상에 소리(음성)가 없다 | ‘영상 소리’에서 ‘음성 만들기’를 눌렀는지, ‘내 PC 한국어 음성’은 Windows 에 한국어 음성이 설치되어 있는지 확인한다 |
+| 영상에 소리(음성)가 없다 | ‘영상 소리’에서 ‘음성 만들기’를 눌렀는지, ‘내 PC 한국어 음성’은 Windows 에, ‘내 Mac 한국어 음성’은 macOS 에 한국어 음성이 설치되어 있는지 확인한다 |
 | AI 연결 테스트가 ‘네트워크 오류’ | 7-5, 7-6 |
 | 업데이트가 안 보이거나 ‘확인하지 못했습니다’ | `UPDATE_URL`(또는 `DEFAULT_UPDATE_URL`)이 https 인지, 브라우저로 그 주소를 열면 JSON 이 보이는지, `version.json` 의 버전이 설치된 버전보다 높은지 확인한다(10장) |
 | `설치.bat` 이 Python 을 못 찾는다 | Python 3.11+ 설치 후 ‘Add python.exe to PATH’ 를 체크하고 `설치.bat` 을 다시 실행한다(창을 새로 열어야 PATH 가 반영된다) |
-| 데이터를 잃었다 | `%APPDATA%\real-estate`(개발은 `data\`)에서 `app.db`·`users\`·`.dev-app-secret` 을 백업에서 복원한다(1장) |
+| 데이터를 잃었다 | `%APPDATA%\real-estate`(Mac: `~/Library/Application Support/real-estate`, 개발은 `data\`)에서 `app.db`·`users\`·`.dev-app-secret` 을 백업에서 복원한다(1장) |
 
 ## 12. 폴더 구조
 
@@ -422,12 +533,13 @@ realestate/             Python 패키지
   server/ai/                 공급자(OpenAI·Gemini·Claude·호환)·레지스트리·네트워크(PAC)·서비스
   ui/                        NiceGUI 화면 (pages/ = 목록·편집 탭·설정)
   cli/                       render / stills / import_molit / make_samples / make_music / mock_openai
-tests/                  pytest (약 530개, 모의 네트워크·모의 렌더)
-packaging/              build.ps1, PyInstaller spec(realestate.spec), Inno Setup(installer.iss), 아이콘
+tests/                  pytest (약 630개, 모의 네트워크·모의 렌더·가상 macOS 분기)
+packaging/              build.ps1, PyInstaller spec(realestate.spec), Inno Setup(installer.iss), 아이콘 / Mac: build-mac.sh, realestate-mac.spec, entitlements.plist
 tools/                  make_version_json.py(업데이트 정보 생성), compare_videos.py(영상 비교)
 scripts/                measure-render-py.ps1 (렌더 성능 측정)
 samples/, public/sample-media/   가상 샘플        public/fonts, public/music   글꼴·배경 음악
 docs/                   광고 규칙 정리
-설치.bat, 실행.bat       개발·휴대용 설치/실행 (일반 사용자는 Setup.exe)
+설치.bat, 실행.bat       개발·휴대용 설치/실행 (일반 사용자는 Setup.exe)     설치.command, 실행.command   Mac 용 (1-1장)
+.github/workflows/      build-mac.yml (Mac 앱 빌드·릴리스), test.yml (수동 시험)
 data/                   (개발 실행 시) 앱 데이터(app.db, users/local/…) — Git 제외
 ```

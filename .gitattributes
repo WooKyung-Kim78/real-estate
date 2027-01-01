@@ -1,0 +1,11 @@
+# 쉘 스크립트·macOS 실행 파일은 LF 로 고정한다 (CRLF 이면 macOS/Linux 에서 실행되지 않는다)
+*.sh text eol=lf
+*.command text eol=lf
+*.plist text eol=lf
+*.yml text eol=lf
+*.spec text eol=lf
+
+# Windows 배치 파일은 CRLF
+*.bat text eol=crlf
+
+*.icns binary

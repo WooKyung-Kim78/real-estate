@@ -32,7 +32,7 @@ def build_audio_section(state: EditorState) -> None:
     s: dict[str, Any] = state.ui.setdefault(
         "audio", {"loaded": False, "tracks": None, "voices": None, "consent": False, "load_error": "", "busy": False, "error": ""}
     )
-    # 음성 목록은 Windows 음성 조회가 느리므로 한 번만 읽는다 (loaded)
+    # 음성 목록은 Windows·macOS 음성 조회가 느리므로 한 번만 읽는다 (loaded)
 
     async def load() -> None:
         try:
@@ -150,7 +150,7 @@ def build_audio_section(state: EditorState) -> None:
                 ui.label("아나운서 음성").classes("font-semibold")
                 voices = s["voices"]
                 vopts = {
-                    v.id: f"{v.label}{' · OpenAI' if v.provider == 'openai' else ' · 이 PC'}{'' if v.available else ' (사용 불가)'}"
+                    v.id: f"{v.label}{' · OpenAI' if v.provider == 'openai' else ' · 이 Mac' if v.provider == 'say' else ' · 이 PC'}{'' if v.available else ' (사용 불가)'}"
                     for v in (voices or [])
                 }
                 with labeled("목소리"):
