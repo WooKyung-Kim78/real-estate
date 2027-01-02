@@ -15,6 +15,9 @@ on:
       - usingpython
     paths:
       - "packaging/**"
+      - "realestate/**"
+      - "tests/**"
+      - "pyproject.toml"
       - ".github/workflows/build-mac.yml"
     tags:
       - "v*"

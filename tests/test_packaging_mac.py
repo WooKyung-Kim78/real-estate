@@ -318,7 +318,7 @@ def test_workflows_parse_with_yaml() -> None:
     assert set(_triggers(build)) == {"workflow_dispatch", "push"}
     assert _triggers(build)["push"] == {
         "branches": ["usingpython"],
-        "paths": ["packaging/**", ".github/workflows/build-mac.yml"],
+        "paths": ["packaging/**", "realestate/**", "tests/**", "pyproject.toml", ".github/workflows/build-mac.yml"],
         "tags": ["v*"],
     }
     assert build["permissions"] == {"contents": "read"}
