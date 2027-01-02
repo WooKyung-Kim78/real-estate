@@ -74,7 +74,7 @@ class AppConfig:
     update_fetch: UpdateFetch | None = None
     update_launch: Callable[[Path], None] | None = None
     update_allow_local_http: bool = False
-    # 업데이트 파일을 고르는 운영체제 키(win32 · darwin-arm64 · darwin-x86_64 …). 없으면 실제 실행 환경 (시험용)
+    # 업데이트 파일을 고르는 운영체제 키(win32 · darwin-arm64; Intel Mac 은 darwin-x86_64 로 안내만 한다). 없으면 실제 실행 환경 (시험용)
     update_platform: str | None = None
     # YouTube 연결 콜백이 브라우저를 돌려보낼 설정 화면 주소 ('?youtube=connected' 등이 뒤에 붙는다)
     youtube_return_path: str = "/#/settings"

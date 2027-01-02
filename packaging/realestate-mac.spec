@@ -8,14 +8,18 @@
 # 글꼴(public/fonts/*.ttf)은 라이선스 때문에 저장소에 없다. 빌드 시점에 폴더에 있으면 포함하고, 없으면 시스템 글꼴로 대체된다.
 #
 # 환경 변수(모두 선택):
-#   TARGET_ARCH       arm64 | x86_64 | universal2 (기본: 빌드하는 Mac 의 아키텍처)
 #   CODESIGN_IDENTITY Developer ID 서명 ID. 주면 PyInstaller 가 수집한 바이너리에 서명한다 (엔타이틀먼트: packaging/entitlements.plist)
+# Apple 실리콘(M1 이상, arm64) 전용이다. 다른 아키텍처에서는 빌드를 거부한다.
 import os
+import platform
 import re
 import sys
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules, copy_metadata
+
+if platform.machine().lower() not in ("arm64", "aarch64"):
+    raise SystemExit("이 프로그램의 Mac 판은 Apple 실리콘(M1 이상)만 지원합니다")
 
 ROOT = Path(SPECPATH).resolve().parent  # noqa: F821 - PyInstaller 가 채운다
 PUBLIC = ROOT / "public"
@@ -78,7 +82,6 @@ a = Analysis(  # noqa: F821
 pyz = PYZ(a.pure)  # noqa: F821
 
 icon = ROOT / "build" / "app.icns"  # packaging/make_icon.py 가 만든다
-target_arch = os.environ.get("TARGET_ARCH") or None
 codesign_identity = os.environ.get("CODESIGN_IDENTITY") or None
 
 exe_options = {}
@@ -97,7 +100,7 @@ exe = EXE(  # noqa: F821
     upx=False,
     console=False,  # 창 없는 앱(.app). 출력은 실행기가 ~/Library/Logs/real-estate 로 보낸다
     argv_emulation=False,
-    target_arch=target_arch,
+    target_arch="arm64",
     **exe_options,
 )
 coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name=APP_NAME)  # noqa: F821

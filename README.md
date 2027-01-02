@@ -40,11 +40,11 @@
 
 ## 1-1. Mac 설치·사용 (macOS 12 이상)
 
-Apple 실리콘(M1 이상)과 Intel Mac 모두 지원한다. 앱의 기능·화면은 Windows 판과 같고, 운영체제에 따라 다른 부분(데이터 폴더·글꼴·한국어 음성·업데이트 방식)만 아래에 적었다. **이 판은 Mac 이 없는 환경에서 만들어져 단위 시험과 GitHub Actions(실제 macOS 러너)로만 확인했다. 처음 배포하기 전에 1-1-6의 확인 목록을 실제 Mac 에서 한 번 해 보는 것을 권한다.**
+**Apple 실리콘(M1 이상) 전용**이다. 앱의 기능·화면은 Windows 판과 같고, 운영체제에 따라 다른 부분(데이터 폴더·글꼴·한국어 음성·업데이트 방식)만 아래에 적었다. **이 판은 Mac 이 없는 환경에서 만들어져 단위 시험과 GitHub Actions(실제 macOS 러너)로만 확인했다. 처음 배포하기 전에 1-1-6의 확인 목록을 실제 Mac 에서 한 번 해 보는 것을 권한다.**
 
 ### 1-1-1. 일반 사용자: 설치와 사용
 
-1. 받을 파일을 고른다: `RealEstateShorts-x.y.z-mac-arm64.dmg`(Apple 실리콘) 또는 `RealEstateShorts-x.y.z-mac-x86_64.dmg`(Intel). 모르면 화면 왼쪽 위  메뉴 → ‘이 Mac에 관하여’의 칩/프로세서를 본다. `.zip` 도 같은 앱이 들어 있다(압축을 풀면 `RealEstateShorts.app`).
+1. 받을 파일은 `RealEstateShorts-x.y.z-mac-arm64.dmg` 이다. 모르겠으면 화면 왼쪽 위  메뉴 → ‘이 Mac에 관하여’에서 칩이 Apple M1 이상인지 확인한다. `.zip` 도 같은 앱이 들어 있다(압축을 풀면 `RealEstateShorts.app`).
 2. dmg 를 열어 `RealEstateShorts` 를 옆의 **`Applications`(응용 프로그램)** 폴더로 끌어 놓는다. **반드시 응용 프로그램 폴더로 옮긴 뒤 실행한다**(dmg 안이나 다운로드 폴더에서 바로 열면 앱이 읽기 전용 임시 경로에서 실행되어 나중에 자동 업데이트가 제자리를 바꾸지 못한다).
 3. **처음 실행할 때 Gatekeeper 경고가 뜬다.** 이 앱은 Apple Developer ID 서명·공증을 하지 않은(임시 서명) 상태로 배포되기 때문이다(배포자가 Developer ID 로 서명·공증해 두었다면 경고가 없다, 1-1-3).
    - macOS 12~14: `RealEstateShorts` 를 **우클릭(또는 Control+클릭) → 열기 → 열기**.
@@ -89,7 +89,7 @@ cp .env.example .env
 bash packaging/build-mac.sh          # .venv 준비 → pip install -e ".[build]" → 아이콘(.icns) → PyInstaller → 서명 → zip·dmg·sha256
 ```
 
-- 결과: `dist/RealEstateShorts.app`, 업데이트용 `dist/RealEstateShorts-<버전>-mac-<arm64|x86_64>.zip`(`ditto -c -k --keepParent`), 처음 설치용 `….dmg`(`hdiutil`), 각 파일의 `.sha256`. 빌드한 Mac 의 CPU 용만 만들어진다(Apple 실리콘에서 Intel 용을 만들려면 모든 의존 패키지에 x86_64 wheel 이 필요해 지원하지 않는다. CI 가 Intel 러너로 따로 만든다).
+- 결과: `dist/RealEstateShorts.app`, 업데이트용 `dist/RealEstateShorts-<버전>-mac-arm64.zip`(`ditto -c -k --keepParent`), 처음 설치용 `….dmg`(`hdiutil`), 각 파일의 `.sha256`. Apple 실리콘(arm64) Mac 에서만 빌드되며, 다른 CPU 에서는 “이 프로그램의 Mac 판은 Apple 실리콘(M1 이상)만 지원합니다” 라고 알리고 멈춘다.
 - **서명:** 환경 변수가 없으면 임시(ad-hoc) 서명(`codesign --force --deep --sign -`)만 한다. Apple Silicon 에서 실행되게 하는 최소한의 서명이며 개발자 신원을 보증하지 않아 1-1-1 의 우클릭 → 열기(또는 ‘그래도 열기’)가 필요하다.
 - **Developer ID 서명 + 공증(선택, Apple Developer Program 유료 계정 필요):** 환경 변수로 켠다. 없으면 건너뛰므로 스크립트는 환경 변수 없이도 동작한다.
   ```bash
@@ -99,8 +99,8 @@ bash packaging/build-mac.sh          # .venv 준비 → pip install -e ".[build]
   bash packaging/build-mac.sh                # 번들 안의 모든 Mach-O 를 안쪽부터 codesign --options runtime 으로 서명 → notarytool submit --wait → stapler staple → zip·dmg
   ```
   (`packaging/entitlements.plist` 를 쓴다. 공증을 받으면 사용자는 경고 없이 더블클릭으로 열 수 있다.)
-- **FFmpeg:** `imageio-ffmpeg` 의 macOS 실행 파일(Apple 실리콘/Intel 빌드에 맞는 것)이 앱에 들어가고, 스크립트가 로그에 경로·`ffmpeg -version`·CPU 종류를 남기며 실행 권한과 서명을 확인한다. 다른 FFmpeg 를 쓰려면 환경 변수 `FFMPEG_BIN`. **이 macOS FFmpeg 의 라이선스(GPL 여부)는 CI 로그의 `ffmpeg -version` 에서 확인해야 하며**, [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 2-1 에 적힌 값은 Windows 빌드 기준이다.
-- **version.json 까지 한 번에:** `INSTALLER_URL_BASE=https://github.com/<계정>/<저장소>/releases/download/v<버전> NOTES="변경 내용" bash packaging/build-mac.sh` (`UPDATE_PRIVATE_KEY_FILE` 로 서명 키). 같은 버전의 `dist/version.json` 이 이미 있으면 이 CPU 항목만 합친다.
+- **FFmpeg:** `imageio-ffmpeg` 의 macOS 실행 파일(Apple 실리콘용)이 앱에 들어가고, 스크립트가 로그에 경로·`ffmpeg -version`·CPU 종류를 남기며 실행 권한과 서명을 확인한다. 다른 FFmpeg 를 쓰려면 환경 변수 `FFMPEG_BIN`. **이 macOS FFmpeg 의 라이선스(GPL 여부)는 CI 로그의 `ffmpeg -version` 에서 확인해야 하며**, [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 2-1 에 적힌 값은 Windows 빌드 기준이다.
+- **version.json 까지 한 번에:** `INSTALLER_URL_BASE=https://github.com/<계정>/<저장소>/releases/download/v<버전> NOTES="변경 내용" bash packaging/build-mac.sh` (`UPDATE_PRIVATE_KEY_FILE` 로 서명 키). 같은 버전의 `dist/version.json` 이 이미 있으면 이 항목만 합친다.
 - 로컬에서 스크립트 문법만 확인하려면 `bash -n packaging/build-mac.sh`(Mac 이 아니어도 된다. 실제 빌드는 macOS 에서만 된다).
 
 ### 1-1-4. GitHub Actions 로 빌드 (Mac 이 없을 때)
@@ -108,8 +108,8 @@ bash packaging/build-mac.sh          # .venv 준비 → pip install -e ".[build]
 [`.github/workflows/build-mac.yml`](.github/workflows/build-mac.yml) 은 **수동 실행(workflow_dispatch)과 `v*` 태그에서만** 돈다(푸시마다 돌지 않는다).
 
 - 저장소의 Actions 탭 → `build-mac` → Run workflow, 또는 `git tag v2.1.0 && git push origin v2.1.0`(태그와 `realestate/version.py` 의 버전이 같아야 한다).
-- 작업 두 개(Apple 실리콘 `macos-14`, Intel `macos-15-intel`)가 각각 전체 시험(`pytest`)·`ruff`·`packaging/build-mac.sh` 를 돌리고, **빌드한 앱을 직접 띄워 스모크 시험**(`/api/health`, `/listings`, `--run-module realestate.cli.render` 로 샘플 영상 렌더, 번들 FFmpeg 실행)까지 한다. 로그에서 ‘번들될 FFmpeg 정보’ 단계의 `ffmpeg -version` 으로 FFmpeg 빌드 옵션을 확인할 수 있다.
-- 결과 `zip`·`dmg`·`.sha256` 은 실행의 **Artifacts**(`RealEstateShorts-mac-arm64`, `RealEstateShorts-mac-x86_64`)에서 받는다. 태그로 돌린 경우 `release` 작업이 두 CPU 용 `version.json` 을 만들고(저장소 Secret `UPDATE_PRIVATE_KEY` 가 있으면 서명) GitHub Release 에 zip·dmg·sha256·version.json 을 붙인다. Intel 러너(`macos-15-intel`)는 GitHub 이 2027년 8월까지만 제공한다.
+- 작업 하나(Apple 실리콘 `macos-14`)가 전체 시험(`pytest`)·`ruff`·`packaging/build-mac.sh` 를 돌리고, **빌드한 앱을 직접 띄워 스모크 시험**(`/api/health`, `/listings`, `--run-module realestate.cli.render` 로 샘플 영상 렌더, 번들 FFmpeg 실행)까지 한다. 로그에서 ‘번들될 FFmpeg 정보’ 단계의 `ffmpeg -version` 으로 FFmpeg 빌드 옵션을 확인할 수 있다.
+- 결과 `zip`·`dmg`·`.sha256` 은 실행의 **Artifacts**(`RealEstateShorts-mac-arm64`)에서 받는다. 태그로 돌린 경우 `release` 작업이 `version.json` 을 만들고(저장소 Secret `UPDATE_PRIVATE_KEY` 가 있으면 서명) GitHub Release 에 zip·dmg·sha256·version.json 을 붙인다.
 - 시험만 하려면 [`.github/workflows/test.yml`](.github/workflows/test.yml)(수동 실행 전용)이 ubuntu·windows·macos-14 에서 `pytest`+`ruff` 를 돌린다.
 
 ### 1-1-5. 업데이트 피드(version.json)의 플랫폼별 설치 파일
@@ -122,20 +122,19 @@ bash packaging/build-mac.sh          # .venv 준비 → pip install -e ".[build]
   "notes": ["Mac 지원 추가"],
   "installer": { "url": "https://…/RealEstateShorts-Setup-2.1.0.exe", "sha256": "…", "size": 123 },
   "installers": {
-    "win32":         { "url": "https://…/RealEstateShorts-Setup-2.1.0.exe",        "sha256": "…", "size": 123, "signature": "…" },
-    "darwin-arm64":  { "url": "https://…/RealEstateShorts-2.1.0-mac-arm64.zip",    "sha256": "…", "size": 456, "signature": "…" },
-    "darwin-x86_64": { "url": "https://…/RealEstateShorts-2.1.0-mac-x86_64.zip",   "sha256": "…", "size": 456, "signature": "…" }
+    "win32":        { "url": "https://…/RealEstateShorts-Setup-2.1.0.exe",        "sha256": "…", "size": 123, "signature": "…" },
+    "darwin-arm64": { "url": "https://…/RealEstateShorts-2.1.0-mac-arm64.zip",    "sha256": "…", "size": 456, "signature": "…" }
   }
 }
 ```
 
-- 앱은 자기 운영체제·CPU(`platform.machine()`; Rosetta 로 실행 중이면 실행 중인 빌드의 CPU) 키를 찾는다. Mac 용 항목이 없으면 “이 컴퓨터(Mac)용 설치 파일이 없습니다” 로 안내한다. `darwin`(두 CPU 공용)도 받는다. Mac 항목은 `.zip`(권장, 자동 업데이트) 또는 `.dmg` 주소여야 하고 https 여야 한다. SHA-256·서명 검증은 Windows 와 같다.
+- 앱은 자기 운영체제·CPU(`platform.machine()`) 키를 찾는다. 피드에 올리는 키는 `win32` 와 `darwin-arm64` 두 가지뿐이다(Mac 판은 Apple 실리콘(M1 이상) 전용). Mac 용 항목이 없으면 “이 컴퓨터(Mac)용 설치 파일이 없습니다” 로 안내한다. Mac 항목은 `.zip`(권장, 자동 업데이트) 또는 `.dmg` 주소여야 하고 https 여야 한다. SHA-256·서명 검증은 Windows 와 같다.
+- 지원하지 않는 Mac 에서 업데이트를 확인하면 설치하지 않고 “이 Mac(Intel)용 업데이트 파일은 제공되지 않습니다” 라고만 안내한다.
 - 만들기(여러 운영체제를 한 파일로, `--merge` 는 같은 버전 파일에 이번 항목만 덧씌움):
   ```bash
   python tools/make_version_json.py --version 2.1.0 --notes "변경 내용" [--private-key update-private.pem] \
       --windows dist/installer/RealEstateShorts-Setup-2.1.0.exe --windows-url https://…/RealEstateShorts-Setup-2.1.0.exe \
-      --mac-arm64 dist/RealEstateShorts-2.1.0-mac-arm64.zip --mac-arm64-url https://…/RealEstateShorts-2.1.0-mac-arm64.zip \
-      --mac-x86_64 dist/RealEstateShorts-2.1.0-mac-x86_64.zip --mac-x86_64-url https://…/RealEstateShorts-2.1.0-mac-x86_64.zip
+      --mac-arm64 dist/RealEstateShorts-2.1.0-mac-arm64.zip --mac-arm64-url https://…/RealEstateShorts-2.1.0-mac-arm64.zip
   ```
 - **Windows 만 쓰던 앱(이 버전보다 오래된 앱)은 `installer` 만 읽는다.** 같은 버전에 Windows 파일도 넣어 `installer` 가 남게 하거나, Mac 만 새 버전으로 올릴 때는 Windows 사용자가 “설치 파일 항목이 없습니다” 로 보게 될 수 있음을 알고 올린다.
 
@@ -441,7 +440,7 @@ AI_PAC_URL=http://wpad.example.com/proxy.pac
 
 ## 10. 배포·업데이트 운영 (개발자·운영자용)
 
-구성: **설치 파일(`RealEstateShorts-Setup-x.y.z.exe`, Mac 은 `RealEstateShorts-x.y.z-mac-<arm64|x86_64>.zip/.dmg`)은 GitHub Releases 에, 업데이트 안내 파일(`version.json`, 수 KB)만 Cafe24 호스팅에** 둔다. 앱은 `version.json` 의 https 주소를 확인해 새 버전이 있으면 GitHub Releases 의 설치 파일을 내려받는다. **Mac 앱의 빌드·CI·플랫폼별 version.json 은 1-1-3 ~ 1-1-5.**
+구성: **설치 파일(`RealEstateShorts-Setup-x.y.z.exe`, Mac 은 `RealEstateShorts-x.y.z-mac-arm64.zip/.dmg`, Apple 실리콘(M1 이상) 전용)은 GitHub Releases 에, 업데이트 안내 파일(`version.json`, 수 KB)만 Cafe24 호스팅에** 둔다. 앱은 `version.json` 의 https 주소를 확인해 새 버전이 있으면 GitHub Releases 의 설치 파일을 내려받는다. **Mac 앱의 빌드·CI·플랫폼별 version.json 은 1-1-3 ~ 1-1-5.**
 
 > **Cafe24 ‘뉴아우토반’(‘save’ 요금제) 호스팅은 정적 파일만 올릴 수 있다.** 이 앱을 서버에서 실행하거나 영상을 만들 수는 없다. `version.json` 한 파일을 올리는 용도로만 쓴다. 앱은 각 사용자의 Windows PC에서 실행된다.
 

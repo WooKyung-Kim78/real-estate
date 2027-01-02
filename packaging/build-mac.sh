@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# 부동산 매물 쇼츠 제작기 macOS 빌드: PyInstaller(.app) → 서명 → (공증) → zip(업데이트용) + dmg(처음 설치용) + sha256 → (version.json)
+# 부동산 매물 쇼츠 제작기 macOS 빌드 (Apple 실리콘(M1 이상, arm64) 전용):
+# PyInstaller(.app) → 서명 → (공증) → zip(업데이트용) + dmg(처음 설치용) + sha256 → (version.json)
 #
-# 사용법 (Mac 에서, 저장소 루트 어디서나):  bash packaging/build-mac.sh
-# 결과 (<버전> 은 realestate/version.py 의 __version__, <arch> 는 arm64 또는 x86_64):
+# 사용법 (Apple 실리콘 Mac 에서, 저장소 루트 어디서나):  bash packaging/build-mac.sh
+# 결과 (<버전> 은 realestate/version.py 의 __version__):
 #   dist/RealEstateShorts.app
-#   dist/RealEstateShorts-<버전>-mac-<arch>.zip   (앱 안의 업데이트가 내려받는 파일, ditto -c -k --keepParent)
-#   dist/RealEstateShorts-<버전>-mac-<arch>.dmg   (처음 설치용: 앱 + Applications 바로가기)
+#   dist/RealEstateShorts-<버전>-mac-arm64.zip   (앱 안의 업데이트가 내려받는 파일, ditto -c -k --keepParent)
+#   dist/RealEstateShorts-<버전>-mac-arm64.dmg   (처음 설치용: 앱 + Applications 바로가기)
 #   각 파일 옆의 .sha256  (내용: "<해시>  <파일 이름>")
 #   dist/version.json  (INSTALLER_URL_BASE 또는 ZIP_URL 을 줄 때만)
 #
 # 환경 변수 (모두 선택. 하나도 없이 실행해도 임시(ad-hoc) 서명본이 만들어진다):
 #   PYTHON                 사용할 파이썬. 없으면 .venv/bin/python (없으면 python3 -m venv .venv 로 만든다)
-#   TARGET_ARCH            arm64 | x86_64 (PyInstaller 와 파일 이름에 쓴다. 기본: uname -m). universal2 는 업데이트 파일 이름 규칙에 없어 쓰지 않는다
 #   CODESIGN_IDENTITY      Developer ID 서명 ID (예: "Developer ID Application: 이름 (TEAMID)"). 주면 번들 안의 모든 Mach-O 를
 #                          안쪽부터 --options runtime + packaging/entitlements.plist 로 서명한 뒤 앱을 서명한다
 #   NOTARY_PROFILE         xcrun notarytool store-credentials 로 저장한 키체인 프로필 이름 (공증)
@@ -44,6 +44,12 @@ if [ "$(uname -s)" != "Darwin" ] && [ "${ALLOW_NON_DARWIN:-}" != "1" ]; then
     die "이 스크립트는 macOS 에서만 실행할 수 있습니다 (문법 검사만 하려면 bash -n 을 쓰세요)."
 fi
 
+ARCH_RAW="$(uname -m)"
+case "$ARCH_RAW" in
+    arm64|aarch64) ARCH="arm64" ;;
+    *) die "이 프로그램의 Mac 판은 Apple 실리콘(M1 이상)만 지원합니다 (현재 아키텍처: $ARCH_RAW)" ;;
+esac
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
@@ -65,13 +71,6 @@ fi
 VERSION="$("$PY" -c 'from realestate.version import __version__; print(__version__)')" || die "realestate/version.py 에서 __version__ 을 읽을 수 없습니다"
 [ -n "$VERSION" ] || die "버전이 비어 있습니다"
 
-ARCH_RAW="${TARGET_ARCH:-$(uname -m)}"
-case "$ARCH_RAW" in
-    arm64|aarch64) ARCH="arm64" ;;
-    x86_64) ARCH="x86_64" ;;
-    *) die "지원하지 않는 아키텍처입니다: $ARCH_RAW (arm64 또는 x86_64)" ;;
-esac
-if [ -n "${TARGET_ARCH:-}" ]; then export TARGET_ARCH="$ARCH"; fi
 info "버전 $VERSION · 아키텍처 $ARCH"
 
 APP="dist/RealEstateShorts.app"

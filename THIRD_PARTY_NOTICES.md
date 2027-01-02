@@ -37,7 +37,7 @@
 - GPLv3 전문: <https://www.gnu.org/licenses/gpl-3.0.html>. 설치 파일을 배포하는 사람은 위 소스 출처를 사용자에게 알리고(이 문서가 그 안내입니다), 사용자가 FFmpeg 만 다른 빌드로 바꾸고 싶다면 환경 변수 `FFMPEG_BIN` 으로 다른 FFmpeg 를 지정할 수 있습니다(README 5장).
 - 필요하면 LGPL 빌드의 FFmpeg 로 바꿔 배포할 수 있지만, 그 빌드에는 libx264 가 없어 영상 인코딩 방식을 바꿔야 합니다.
 
-**macOS 앱(`RealEstateShorts.app`)의 FFmpeg:** macOS 용 앱에는 `imageio-ffmpeg` 의 macOS 실행 파일(`ffmpeg-macos-aarch64-*` 또는 `ffmpeg-macos-x86_64-*`, Apple 실리콘·Intel 빌드에 따라 다름)이 들어갑니다. **이 macOS 빌드의 라이선스(GPL 여부)와 구성은 위 Windows 빌드와 같다고 가정하지 마세요.** 이 문서는 그 값을 추정해 적지 않습니다. 확인 방법: CI(`.github/workflows/build-mac.yml`)의 ‘번들될 FFmpeg 정보’ 단계 로그(또는 Mac 에서 `python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"` 로 나온 파일에 `-version` 실행)의 `configuration:` 줄에 `--enable-gpl`·`--enable-version3`·`--enable-nonfree` 가 있는지 보고, 그 결과에 맞춰 위 2-1 과 같은 고지(소스 출처·라이선스 전문)를 이 문서에 보완한 뒤 배포하세요. 사용자가 다른 FFmpeg 를 쓰려면 같은 방식으로 `FFMPEG_BIN` 을 지정합니다.
+**macOS 앱(`RealEstateShorts.app`)의 FFmpeg:** macOS 용 앱에는 `imageio-ffmpeg` 의 macOS 실행 파일(`ffmpeg-macos-aarch64-*`, Apple 실리콘(M1 이상) 전용)이 들어갑니다. **이 macOS 빌드의 라이선스(GPL 여부)와 구성은 위 Windows 빌드와 같다고 가정하지 마세요.** 이 문서는 그 값을 추정해 적지 않습니다. 확인 방법: CI(`.github/workflows/build-mac.yml`)의 ‘번들될 FFmpeg 정보’ 단계 로그(또는 Mac 에서 `python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"` 로 나온 파일에 `-version` 실행)의 `configuration:` 줄에 `--enable-gpl`·`--enable-version3`·`--enable-nonfree` 가 있는지 보고, 그 결과에 맞춰 위 2-1 과 같은 고지(소스 출처·라이선스 전문)를 이 문서에 보완한 뒤 배포하세요. 사용자가 다른 FFmpeg 를 쓰려면 같은 방식으로 `FFMPEG_BIN` 을 지정합니다.
 
 ### 2-2. OpenCV 와 함께 들어 있는 FFmpeg 라이브러리 (LGPL)
 

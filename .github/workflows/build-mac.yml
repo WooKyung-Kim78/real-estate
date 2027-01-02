@@ -38,13 +38,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macos-13 러너는 2025-12 에 없어졌다. Intel(x86_64)은 macos-15-intel 을 쓴다 (GitHub 이 2027-08 까지만 제공하는 마지막 Intel 러너).
-        # 그 뒤에는 macos-14 에서 TARGET_ARCH=x86_64 (Rosetta)로 만들 수 있으나, 모든 의존 패키지에 x86_64 wheel 이 있어야 하며 구현하지 않았다.
+        # Mac 판은 Apple 실리콘(M1 이상, arm64) 전용이다.
         include:
           - os: macos-14
             arch: arm64
-          - os: macos-15-intel
-            arch: x86_64
     steps:
       - uses: actions/checkout@v4
 
@@ -204,12 +201,9 @@ jobs:
           ls -l release-files
           BASE="https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}"
           ZIP_ARM64="release-files/RealEstateShorts-$VERSION-mac-arm64.zip"
-          ZIP_X86="release-files/RealEstateShorts-$VERSION-mac-x86_64.zip"
           test -f "$ZIP_ARM64"
-          test -f "$ZIP_X86"
-          ARGS=(--version "$VERSION" --notes "macOS 버전 $VERSION"
+          ARGS=(--version "$VERSION" --notes "macOS 버전 $VERSION (Apple 실리콘 전용)"
             --mac-arm64 "$ZIP_ARM64" --mac-arm64-url "$BASE/$(basename "$ZIP_ARM64")"
-            --mac-x86_64 "$ZIP_X86" --mac-x86_64-url "$BASE/$(basename "$ZIP_X86")"
             --out release-files/version.json)
           KEY_FILE="$RUNNER_TEMP/update-private.pem"
           if [ -n "${UPDATE_PRIVATE_KEY:-}" ]; then

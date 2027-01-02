@@ -71,7 +71,9 @@ def test_mac_spec_is_valid_python_with_required_settings() -> None:
         "certifi",
         "copy_metadata",
         "collect_data_files",
-        "TARGET_ARCH",
+        "platform.machine()",
+        "Apple 실리콘(M1 이상)만 지원합니다",
+        'target_arch="arm64"',
         "CODESIGN_IDENTITY",
         "entitlements.plist",
         "app.icns",
@@ -79,6 +81,7 @@ def test_mac_spec_is_valid_python_with_required_settings() -> None:
         assert needle in src, needle
     assert "realestate" in src and "version.py" in src  # 버전은 realestate/version.py 에서 읽는다
     assert not re.search(r'__version__\s*=\s*"\d', src)  # 버전 숫자를 복사해 두지 않는다
+    assert "TARGET_ARCH" not in src and "x86_64" not in src and "universal2" not in src  # arm64 전용
 
 
 def test_mac_spec_mirrors_windows_spec_collections() -> None:
@@ -208,6 +211,10 @@ def test_build_mac_script_contents() -> None:
         assert needle in src, needle
     # 공증 zip 은 staple 전에, 배포용 zip 은 staple 뒤에 만든다
     assert src.index("stapler staple") < src.index('ditto -c -k --keepParent "$APP" "$ZIP"')
+    # Apple 실리콘(arm64) 전용: 다른 아키텍처 선택지는 없고, 빌드 작업 전에 거부한다
+    assert "TARGET_ARCH" not in src and "x86_64" not in src and "universal2" not in src
+    assert 'ARCH="arm64"' in src and "Apple 실리콘(M1 이상)만 지원합니다" in src
+    assert src.index("Apple 실리콘(M1 이상)만 지원합니다") < src.index("pip install")
 
 
 def test_build_mac_script_refuses_non_darwin_before_doing_work() -> None:
@@ -247,12 +254,10 @@ def test_build_mac_workflow_text() -> None:
     assert "workflow_dispatch:" in src
     assert "tags:" in src and '"v*"' in src
     assert "pull_request" not in src
-    assert "branches" not in src
+    assert "- usingpython" in src  # 브랜치 푸시는 usingpython 의 packaging/ 변경에만 반응한다
     for needle in (
         "macos-14",
-        "macos-15-intel",
         "arch: arm64",
-        "arch: x86_64",
         "fail-fast: false",
         "timeout-minutes: 60",
         "runs-on: ${{ matrix.os }}",
@@ -283,11 +288,12 @@ def test_build_mac_workflow_text() -> None:
         "contents: write",
         "tools/make_version_json.py",
         "--mac-arm64-url",
-        "--mac-x86_64-url",
         "UPDATE_PRIVATE_KEY",
         "realestate.version",
     ):
         assert needle in src, needle
+    for gone in ("macos-15-intel", "x86_64", "x86", "Intel"):
+        assert gone not in src, gone
     assert src.count("contents: write") == 1  # 쓰기 권한은 release 작업에만 준다
 
 
@@ -295,7 +301,7 @@ def test_test_workflow_text() -> None:
     src = _read(WORKFLOWS / "test.yml")
     assert src.startswith("name: test\n")
     assert "workflow_dispatch:" in src
-    for bad in ("pull_request", "push:", "schedule:"):
+    for bad in ("pull_request", "schedule:"):
         assert bad not in src
     for needle in ("ubuntu-latest", "windows-latest", "macos-14", "fail-fast: false", "python-version: '3.13'", "shell: bash", 'pip install -e ".[dev]"'):
         assert needle in src, needle
@@ -310,17 +316,21 @@ def test_workflows_parse_with_yaml() -> None:
     yaml = pytest.importorskip("yaml")
     build = yaml.safe_load(_read(WORKFLOWS / "build-mac.yml"))
     assert set(_triggers(build)) == {"workflow_dispatch", "push"}
-    assert _triggers(build)["push"] == {"tags": ["v*"]}
+    assert _triggers(build)["push"] == {
+        "branches": ["usingpython"],
+        "paths": ["packaging/**", ".github/workflows/build-mac.yml"],
+        "tags": ["v*"],
+    }
     assert build["permissions"] == {"contents": "read"}
     job = build["jobs"]["build"]
     assert job["strategy"]["fail-fast"] is False
-    assert {(m["os"], m["arch"]) for m in job["strategy"]["matrix"]["include"]} == {    ("macos-14", "arm64"), ("macos-15-intel", "x86_64")}
+    assert {(m["os"], m["arch"]) for m in job["strategy"]["matrix"]["include"]} == {("macos-14", "arm64")}
     assert all(isinstance(s, dict) and ("run" in s or "uses" in s) for s in job["steps"])
     release = build["jobs"]["release"]
     assert release["needs"] == "build" and release["permissions"] == {"contents": "write"}
     assert any(str(s.get("uses", "")).startswith("softprops/action-gh-release@v2") for s in release["steps"])
 
     test = yaml.safe_load(_read(WORKFLOWS / "test.yml"))
-    assert set(_triggers(test)) == {"workflow_dispatch"}
+    assert set(_triggers(test)) == {"workflow_dispatch", "push"}
     assert test["jobs"]["test"]["strategy"]["matrix"]["os"] == ["ubuntu-latest", "windows-latest", "macos-14"]
     assert test["jobs"]["test"]["strategy"]["fail-fast"] is False

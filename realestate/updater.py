@@ -6,9 +6,9 @@
 version.json 형식:
   {"version": "2.1.0", "notes": ["변경 내용"], "minVersion": "2.0.0",
    "installer": {"url": "https://…/Setup-2.1.0.exe", "sha256": "<hex>", "size": 123, "signature": "<base64 ed25519(sha256 hex 문자열)>"},
-   "installers": {"win32": {…}, "darwin-arm64": {"url": "https://…/RealEstateShorts-2.1.0-mac-arm64.zip", …}, "darwin-x86_64": {…}}}
-`installer` 는 Windows 용 설치 파일이다(예전 형식, 그대로 지원). `installers` 는 운영체제·CPU 별 파일이며 키는 win32 · darwin-arm64 · darwin-x86_64
-(`darwin` 은 두 CPU 공용)이다. 앱은 자기 운영체제 키를 먼저 찾고, Windows 는 없으면 `installer` 를 쓴다.
+   "installers": {"win32": {…}, "darwin-arm64": {"url": "https://…/RealEstateShorts-2.1.0-mac-arm64.zip", …}}}
+`installer` 는 Windows 용 설치 파일이다(예전 형식, 그대로 지원). `installers` 는 운영체제·CPU 별 파일이며 키는 win32 · darwin-arm64 두 가지뿐이다
+(Mac 판은 Apple 실리콘(M1 이상) 전용이며 Intel Mac 용 파일은 없다). 앱은 자기 운영체제 키를 찾고, Windows 는 없으면 `installer` 를 쓴다.
 macOS 는 RealEstateShorts.app 을 담은 .zip(자동 업데이트 권장) 또는 .dmg 이다.
 minVersion, size, signature 는 선택이다. 현재 버전이 minVersion 보다 낮으면 required(필수 업데이트)로 표시만 한다(자동 설치는 하지 않는다).
 """
@@ -57,6 +57,9 @@ _LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 _VERSION_RE = re.compile(r"^v?(\d+)\.(\d+)(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$")
 _SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 _ARCH_NAMES = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x86_64", "amd64": "x86_64", "x64": "x86_64"}
+INTEL_MAC_KEY = "darwin-x86_64"
+INTEL_MAC_NOTICE = "이 Mac(Intel)용 업데이트 파일은 제공되지 않습니다"
+FEED_PLATFORM_KEYS = ("win32", "darwin-arm64")
 
 Fetch = Callable[[str], AbstractAsyncContextManager[httpx.Response]]
 Progress = Callable[[int, "int | None"], None]
@@ -143,8 +146,9 @@ def _check_final_url(res: httpx.Response, allow_local_http: bool) -> None:
 
 # ---------------------------------------------------------------- 운영체제·CPU
 def platform_key(platform: str | None = None, machine: str | None = None) -> str:
-    """업데이트 파일을 고르는 키: win32 · darwin-arm64 · darwin-x86_64 (그 밖에는 sys.platform 그대로).
-    이미 'darwin-arm64' 처럼 CPU 가 붙어 있으면 그대로 돌려준다. macOS 에서 Rosetta 로 실행 중이면 실행 중인 빌드의 CPU(x86_64)를 따른다."""
+    """업데이트 파일을 고르는 키: win32 · darwin-arm64 (그 밖에는 sys.platform 그대로, Intel Mac 은 darwin-x86_64).
+    이미 'darwin-arm64' 처럼 CPU 가 붙어 있으면 그대로 돌려준다. macOS 에서 Rosetta 로 실행 중이면 실행 중인 빌드의 CPU(x86_64)를 따른다.
+    피드에 올릴 수 있는 키는 win32 와 darwin-arm64 뿐이다 (Mac 판은 Apple 실리콘 전용)."""
     plat = (platform or sys.platform).lower()
     if plat.startswith("darwin-"):
         return plat
@@ -167,8 +171,6 @@ def platform_label(key: str) -> str:
 def _candidate_keys(key: str) -> list[str]:
     if key == "win32":
         return ["win32", "windows"]
-    if key.startswith("darwin-"):
-        return [key, "darwin"]
     return [key]
 
 
@@ -193,6 +195,8 @@ class UpdateInfo:
 
 
 def _select_installer(doc: dict[str, Any], key: str) -> dict[str, Any]:
+    if key == INTEL_MAC_KEY:
+        raise UpdateError(INTEL_MAC_NOTICE)
     installers = doc.get("installers")
     legacy = doc.get("installer")
     if isinstance(installers, dict):
@@ -398,7 +402,7 @@ def build_multi_version_document(
         parse_version(min_version)
         doc["minVersion"] = min_version
     for key, (path, url) in artifacts.items():
-        if key not in ("win32", "darwin", "darwin-arm64", "darwin-x86_64"):
+        if key not in FEED_PLATFORM_KEYS:
             raise ValueError(f"지원하지 않는 플랫폼 키입니다: {key}")
         installers[key] = _installer_entry(path, url, private_key)
     if not installers:

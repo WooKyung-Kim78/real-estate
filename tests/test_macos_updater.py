@@ -43,7 +43,6 @@ ARM = "darwin-arm64"
 INTEL = "darwin-x86_64"
 BASE = "https://github.com/owner/repo/releases/download/v2.1.0"
 ZIP_ARM = f"{BASE}/RealEstateShorts-2.1.0-mac-arm64.zip"
-ZIP_INTEL = f"{BASE}/RealEstateShorts-2.1.0-mac-x86_64.zip"
 EXE_URL = f"{BASE}/RealEstateShorts-Setup-2.1.0.exe"
 SHA = hashlib.sha256(b"x").hexdigest()
 
@@ -57,7 +56,7 @@ def feed(**over: Any) -> dict[str, Any]:
         "version": "2.1.0",
         "notes": ["Mac 지원"],
         "installer": entry(EXE_URL),
-        "installers": {"win32": entry(EXE_URL), ARM: entry(ZIP_ARM), INTEL: entry(ZIP_INTEL, "b" * 64)},
+        "installers": {"win32": entry(EXE_URL), ARM: entry(ZIP_ARM)},
     }
     d.update(over)
     return d
@@ -83,11 +82,18 @@ def test_platform_key(plat: str, machine: str, key: str) -> None:
 def test_parse_feed_picks_installer_by_platform_and_cpu() -> None:
     arm = parse_feed(feed(), "2.0.0", platform=ARM)
     assert arm == UpdateInfo("2.1.0", ("Mac 지원",), ZIP_ARM, SHA, 10, None, None, False, ARM, ".zip")
-    intel = parse_feed(feed(), "2.0.0", platform=INTEL)
-    assert intel is not None and intel.installer_url == ZIP_INTEL and intel.sha256 == "b" * 64
     win = parse_feed(feed(), "2.0.0", platform="win32")
     assert win is not None and win.installer_url == EXE_URL and win.file_ext == ".exe" and win.platform == "win32"
     assert installer_filename(arm) == "RealEstateShorts-Setup-2.1.0.zip" and installer_filename(win) == "RealEstateShorts-Setup-2.1.0.exe"
+
+
+def test_parse_feed_reports_intel_mac_notice_even_if_feed_has_such_entry() -> None:
+    with pytest.raises(UpdateError, match=r"이 Mac\(Intel\)용 업데이트 파일은 제공되지 않습니다"):
+        parse_feed(feed(), "2.0.0", platform=INTEL)
+    sneaky = feed(installers={"win32": entry(EXE_URL), INTEL: entry(f"{BASE}/x86.zip")})
+    with pytest.raises(UpdateError, match="Intel"):
+        parse_feed(sneaky, "2.0.0", platform=INTEL)
+    assert parse_feed(feed(version="2.0.0"), "2.0.0", platform=INTEL) is None  # 새 버전이 없으면 알릴 것이 없다
 
 
 def test_parse_feed_keeps_old_single_installer_format_for_windows_only() -> None:
@@ -100,13 +106,12 @@ def test_parse_feed_keeps_old_single_installer_format_for_windows_only() -> None
     both = {"version": "2.1.0", "installer": entry(EXE_URL), "installers": {ARM: entry(ZIP_ARM)}}
     assert parse_feed(both, "2.0.0", platform="win32") is not None
     assert parse_feed(both, "2.0.0", platform=ARM) is not None
-    with pytest.raises(UpdateError, match="Mac"):
-        parse_feed(both, "2.0.0", platform=INTEL)
 
 
-def test_parse_feed_universal_mac_key_and_bad_inputs() -> None:
+def test_parse_feed_has_no_universal_mac_key_and_bad_inputs() -> None:
     uni = {"version": "2.1.0", "installers": {"darwin": entry(ZIP_ARM)}}
-    assert parse_feed(uni, "2.0.0", platform=INTEL) is not None and parse_feed(uni, "2.0.0", platform=ARM) is not None
+    with pytest.raises(UpdateError, match="Mac"):
+        parse_feed(uni, "2.0.0", platform=ARM)
     with pytest.raises(UpdateError, match="설치 파일 항목이 없습니다"):
         parse_feed({"version": "2.1.0"}, "2.0.0", platform=ARM)
     with pytest.raises(UpdateError, match=r"\.zip 또는 \.dmg"):
@@ -118,33 +123,47 @@ def test_parse_feed_universal_mac_key_and_bad_inputs() -> None:
     assert dmg is not None and dmg.file_ext == ".dmg"
 
 
-async def test_check_for_update_passes_platform() -> None:
+async def test_check_for_update_passes_platform_and_intel_mac_gets_notice() -> None:
     def handler(_req: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json=feed())
 
     fetch = client_fetch(httpx.AsyncClient(transport=httpx.MockTransport(handler)))
-    got = await check_for_update("2.0.0", "https://example.test/version.json", fetch=fetch, platform=INTEL)
-    assert got is not None and got.installer_url == ZIP_INTEL
+    got = await check_for_update("2.0.0", "https://example.test/version.json", fetch=fetch, platform=ARM)
+    assert got is not None and got.installer_url == ZIP_ARM
+    with pytest.raises(UpdateError, match="Intel"):
+        await check_for_update("2.0.0", "https://example.test/version.json", fetch=fetch, platform=INTEL)
+
+
+async def test_update_service_on_intel_mac_reports_notice_without_crash(tmp_path: Path) -> None:
+    def handler(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=feed())
+
+    fetch = client_fetch(httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    svc = UpdateService(
+        current_version="2.0.0", url="https://example.test/version.json", data_dir=tmp_path, fetch=fetch, platform="darwin-x86_64"
+    )
+    assert await svc.check(force=True) is None
+    assert svc.available is None and svc.last_error == "이 Mac(Intel)용 업데이트 파일은 제공되지 않습니다"
 
 
 # ---------------------------------------------------------------- version.json 합치기
 def test_build_multi_version_document_and_merge(tmp_path: Path) -> None:
-    arm_zip, intel_zip, exe = tmp_path / "arm.zip", tmp_path / "intel.zip", tmp_path / "setup.exe"
+    arm_zip, exe = tmp_path / "arm.zip", tmp_path / "setup.exe"
     arm_zip.write_bytes(b"a" * 11)
-    intel_zip.write_bytes(b"b" * 22)
     exe.write_bytes(b"MZ")
     doc = build_multi_version_document("2.1.0", {ARM: (arm_zip, ZIP_ARM)}, ["첫째"])
     assert "installer" not in doc and list(doc["installers"]) == [ARM]
     assert doc["installers"][ARM] == {"url": ZIP_ARM, "sha256": hashlib.sha256(b"a" * 11).hexdigest(), "size": 11}
-    merged = build_multi_version_document("2.1.0", {INTEL: (intel_zip, ZIP_INTEL), "win32": (exe, EXE_URL)}, [], base=doc)
-    assert list(merged["installers"]) == [ARM, INTEL, "win32"] and merged["notes"] == ["첫째"]  # 기존 항목·변경 내용을 보존
+    merged = build_multi_version_document("2.1.0", {"win32": (exe, EXE_URL)}, [], base=doc)
+    assert list(merged["installers"]) == [ARM, "win32"] and merged["notes"] == ["첫째"]  # 기존 항목·변경 내용을 보존
     assert merged["installer"] == merged["installers"]["win32"]  # 예전 앱을 위해 Windows 항목을 installer 로도 쓴다
-    fresh = build_multi_version_document("2.2.0", {INTEL: (intel_zip, ZIP_INTEL)}, ["새 변경"], base=doc)  # 버전이 다르면 base 를 쓰지 않는다
-    assert list(fresh["installers"]) == [INTEL] and fresh["notes"] == ["새 변경"]
+    fresh = build_multi_version_document("2.2.0", {ARM: (arm_zip, ZIP_ARM)}, ["새 변경"], base=doc)  # 버전이 다르면 base 를 쓰지 않는다
+    assert list(fresh["installers"]) == [ARM] and fresh["notes"] == ["새 변경"]
     old_style = {"version": "2.1.0", "notes": ["x"], "installer": entry(EXE_URL)}
     assert list(build_multi_version_document("2.1.0", {ARM: (arm_zip, ZIP_ARM)}, [], base=old_style)["installers"]) == ["win32", ARM]
-    with pytest.raises(ValueError, match="플랫폼 키"):
-        build_multi_version_document("2.1.0", {"linux": (arm_zip, ZIP_ARM)}, [])
+    for bad in ("linux", INTEL, "darwin"):  # 피드 키는 win32 와 darwin-arm64 뿐이다
+        with pytest.raises(ValueError, match="플랫폼 키"):
+            build_multi_version_document("2.1.0", {bad: (arm_zip, ZIP_ARM)}, [])
     with pytest.raises(ValueError, match="하나도 없습니다"):
         build_multi_version_document("2.1.0", {}, [])
 
@@ -161,23 +180,19 @@ def _tool(*args: str) -> subprocess.CompletedProcess[str]:
 
 
 def test_make_version_json_merges_mac_and_windows_artifacts(tmp_path: Path) -> None:
-    arm, intel, exe = tmp_path / "arm.zip", tmp_path / "intel.zip", tmp_path / "Setup.exe"
+    arm, exe = tmp_path / "arm.zip", tmp_path / "Setup.exe"
     arm.write_bytes(b"arm")
-    intel.write_bytes(b"intel")
     exe.write_bytes(b"MZ")
     out = tmp_path / "dist" / "version.json"
     first = _tool("--version", "2.1.0", "--notes", "Mac 추가", "--mac-arm64", str(arm), "--mac-arm64-url", ZIP_ARM, "--out", str(out))
     assert first.returncode == 0, first.stderr
     doc = json.loads(out.read_text(encoding="utf-8"))
     assert list(doc["installers"]) == [ARM] and "installer" not in doc
-    second = _tool("--version", "2.1.0", "--mac-x86_64", str(intel), "--mac-x86_64-url", ZIP_INTEL, "--merge", str(out), "--out", str(out))
-    assert second.returncode == 0, second.stderr
     third = _tool("--version", "2.1.0", "--windows", str(exe), "--windows-url", EXE_URL, "--merge", str(out), "--out", str(out))
     assert third.returncode == 0, third.stderr
     doc = json.loads(out.read_text(encoding="utf-8"))
-    assert list(doc["installers"]) == [ARM, INTEL, "win32"] and doc["notes"] == ["Mac 추가"] and doc["installer"]["size"] == 2
-    assert doc["installers"][INTEL]["sha256"] == hashlib.sha256(b"intel").hexdigest()
-    for plat, expect in ((ARM, ZIP_ARM), (INTEL, ZIP_INTEL), ("win32", EXE_URL)):  # 앱이 읽는 형식 그대로다
+    assert list(doc["installers"]) == [ARM, "win32"] and doc["notes"] == ["Mac 추가"] and doc["installer"]["size"] == 2
+    for plat, expect in ((ARM, ZIP_ARM), ("win32", EXE_URL)):  # 앱이 읽는 형식 그대로다
         info = parse_feed(doc, "2.0.0", platform=plat)
         assert info is not None and info.installer_url == expect
     assert "서명 없음" in third.stdout or "서명" in third.stdout
@@ -186,6 +201,7 @@ def test_make_version_json_merges_mac_and_windows_artifacts(tmp_path: Path) -> N
     assert other.returncode == 0 and "무시" in other.stderr
     assert list(json.loads(out.read_text(encoding="utf-8"))["installers"]) == [ARM]
     # 잘못된 입력
+    assert _tool("--mac-x86_64", str(arm), "--mac-x86_64-url", ZIP_ARM, "--out", str(out)).returncode == 2  # Intel 옵션은 없다
     assert _tool("--mac-arm64", str(arm), "--out", str(out)).returncode == 2  # 주소 없음
     assert _tool("--mac-arm64", str(tmp_path / "none.zip"), "--mac-arm64-url", ZIP_ARM, "--out", str(out)).returncode == 1
     assert _tool("--mac-arm64", str(arm), "--mac-arm64-url", "http://x.test/a.zip", "--out", str(out)).returncode == 1
@@ -545,7 +561,7 @@ class Clock:
 
 def mac_feed(payload: bytes) -> tuple[Any, dict[str, Any]]:
     sha = hashlib.sha256(payload).hexdigest()
-    doc = {"version": "2.1.0", "notes": ["Mac"], "installers": {ARM: {"url": ZIP_ARM, "sha256": sha, "size": len(payload)}, INTEL: entry(ZIP_INTEL)}}
+    doc = {"version": "2.1.0", "notes": ["Mac"], "installers": {ARM: {"url": ZIP_ARM, "sha256": sha, "size": len(payload)}}}
 
     def handler(req: httpx.Request) -> httpx.Response:
         if str(req.url) == "https://example.test/version.json":

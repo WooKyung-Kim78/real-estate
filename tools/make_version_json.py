@@ -8,10 +8,9 @@
 운영체제별 파일을 한 version.json 으로 합치기 (--installer/--url 은 --windows/--windows-url 과 같다):
   python tools/make_version_json.py --version 2.1.0 --notes "변경 내용" \\
       --windows dist/installer/RealEstateShorts-Setup-2.1.0.exe --windows-url https://…/RealEstateShorts-Setup-2.1.0.exe \\
-      --mac-arm64 dist/RealEstateShorts-2.1.0-mac-arm64.zip --mac-arm64-url https://…/RealEstateShorts-2.1.0-mac-arm64.zip \\
-      --mac-x86_64 dist/RealEstateShorts-2.1.0-mac-x86_64.zip --mac-x86_64-url https://…/RealEstateShorts-2.1.0-mac-x86_64.zip
-  결과: {"version", "notes", "installer"(Windows 가 있을 때만, 예전 앱 호환), "installers": {"win32": …, "darwin-arm64": …, "darwin-x86_64": …}}
-  맥(macOS)은 RealEstateShorts.app 을 담은 .zip(자동 업데이트용)을 주소로 올린다. .dmg 는 처음 설치용이다.
+      --mac-arm64 dist/RealEstateShorts-2.1.0-mac-arm64.zip --mac-arm64-url https://…/RealEstateShorts-2.1.0-mac-arm64.zip
+  결과: {"version", "notes", "installer"(Windows 가 있을 때만, 예전 앱 호환), "installers": {"win32": …, "darwin-arm64": …}}
+  맥(macOS)은 Apple 실리콘(M1 이상) 전용이다. RealEstateShorts.app 을 담은 .zip(자동 업데이트용)을 주소로 올린다. .dmg 는 처음 설치용이다.
 
   --merge dist/version.json  이미 만든 같은 버전의 version.json 을 읽어 그 안의 다른 운영체제 항목은 그대로 두고, 이번에 준 파일의 항목만 바꾼다
   (Windows 와 Mac 을 따로 빌드할 때 차례로 합친다. 버전이 다르면 무시하고 새로 만든다).
@@ -42,7 +41,6 @@ from realestate.version import __version__
 PLATFORMS: tuple[tuple[str, str, str], ...] = (
     ("windows", "win32", "Windows"),
     ("mac-arm64", "darwin-arm64", "Mac(Apple 실리콘)"),
-    ("mac-x86_64", "darwin-x86_64", "Mac(Intel)"),
 )
 
 
@@ -96,7 +94,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         artifacts[plat] = (path, url)
     if not artifacts:
-        p.error("--windows/--windows-url, --mac-arm64/--mac-arm64-url, --mac-x86_64/--mac-x86_64-url 중 하나 이상이 필요합니다")
+        p.error("--windows/--windows-url, --mac-arm64/--mac-arm64-url 중 하나 이상이 필요합니다")
 
     base: dict[str, Any] | None = None
     if a.merge and a.merge.is_file():
