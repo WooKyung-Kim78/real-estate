@@ -256,7 +256,7 @@ def test_build_mac_workflow_text() -> None:
     assert "pull_request" not in src
     assert "- usingpython" in src  # 브랜치 푸시는 usingpython 의 packaging/ 변경에만 반응한다
     for needle in (
-        "macos-14",
+        "macos-15",
         "arch: arm64",
         "fail-fast: false",
         "timeout-minutes: 60",
@@ -303,7 +303,7 @@ def test_test_workflow_text() -> None:
     assert "workflow_dispatch:" in src
     for bad in ("pull_request", "schedule:"):
         assert bad not in src
-    for needle in ("ubuntu-latest", "windows-latest", "macos-14", "fail-fast: false", "python-version: '3.13'", "shell: bash", 'pip install -e ".[dev]"'):
+    for needle in ("ubuntu-latest", "windows-latest", "macos-15", "fail-fast: false", "python-version: '3.13'", "shell: bash", 'pip install -e ".[dev]"'):
         assert needle in src, needle
     assert "python -m pytest -q -p no:cacheprovider" in src and "python -m ruff check ." in src
 
@@ -324,7 +324,7 @@ def test_workflows_parse_with_yaml() -> None:
     assert build["permissions"] == {"contents": "read"}
     job = build["jobs"]["build"]
     assert job["strategy"]["fail-fast"] is False
-    assert {(m["os"], m["arch"]) for m in job["strategy"]["matrix"]["include"]} == {("macos-14", "arm64")}
+    assert {(m["os"], m["arch"]) for m in job["strategy"]["matrix"]["include"]} == {("macos-15", "arm64")}
     assert all(isinstance(s, dict) and ("run" in s or "uses" in s) for s in job["steps"])
     release = build["jobs"]["release"]
     assert release["needs"] == "build" and release["permissions"] == {"contents": "write"}
@@ -332,5 +332,5 @@ def test_workflows_parse_with_yaml() -> None:
 
     test = yaml.safe_load(_read(WORKFLOWS / "test.yml"))
     assert set(_triggers(test)) == {"workflow_dispatch", "push"}
-    assert test["jobs"]["test"]["strategy"]["matrix"]["os"] == ["ubuntu-latest", "windows-latest", "macos-14"]
+    assert test["jobs"]["test"]["strategy"]["matrix"]["os"] == ["ubuntu-latest", "windows-latest", "macos-15"]
     assert test["jobs"]["test"]["strategy"]["fail-fast"] is False

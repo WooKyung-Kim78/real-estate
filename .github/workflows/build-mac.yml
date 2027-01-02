@@ -40,7 +40,7 @@ jobs:
       matrix:
         # Mac 판은 Apple 실리콘(M1 이상, arm64) 전용이다.
         include:
-          - os: macos-14
+          - os: macos-15
             arch: arm64
     steps:
       - uses: actions/checkout@v4

@@ -108,9 +108,9 @@ bash packaging/build-mac.sh          # .venv 준비 → pip install -e ".[build]
 [`.github/workflows/build-mac.yml`](.github/workflows/build-mac.yml) 은 **수동 실행(workflow_dispatch)과 `v*` 태그에서만** 돈다(푸시마다 돌지 않는다).
 
 - 저장소의 Actions 탭 → `build-mac` → Run workflow, 또는 `git tag v2.1.0 && git push origin v2.1.0`(태그와 `realestate/version.py` 의 버전이 같아야 한다).
-- 작업 하나(Apple 실리콘 `macos-14`)가 전체 시험(`pytest`)·`ruff`·`packaging/build-mac.sh` 를 돌리고, **빌드한 앱을 직접 띄워 스모크 시험**(`/api/health`, `/listings`, `--run-module realestate.cli.render` 로 샘플 영상 렌더, 번들 FFmpeg 실행)까지 한다. 로그에서 ‘번들될 FFmpeg 정보’ 단계의 `ffmpeg -version` 으로 FFmpeg 빌드 옵션을 확인할 수 있다.
+- 작업 하나(Apple 실리콘 `macos-15`)가 전체 시험(`pytest`)·`ruff`·`packaging/build-mac.sh` 를 돌리고, **빌드한 앱을 직접 띄워 스모크 시험**(`/api/health`, `/listings`, `--run-module realestate.cli.render` 로 샘플 영상 렌더, 번들 FFmpeg 실행)까지 한다. 로그에서 ‘번들될 FFmpeg 정보’ 단계의 `ffmpeg -version` 으로 FFmpeg 빌드 옵션을 확인할 수 있다.
 - 결과 `zip`·`dmg`·`.sha256` 은 실행의 **Artifacts**(`RealEstateShorts-mac-arm64`)에서 받는다. 태그로 돌린 경우 `release` 작업이 `version.json` 을 만들고(저장소 Secret `UPDATE_PRIVATE_KEY` 가 있으면 서명) GitHub Release 에 zip·dmg·sha256·version.json 을 붙인다.
-- 시험만 하려면 [`.github/workflows/test.yml`](.github/workflows/test.yml)(수동 실행 전용)이 ubuntu·windows·macos-14 에서 `pytest`+`ruff` 를 돌린다.
+- 시험만 하려면 [`.github/workflows/test.yml`](.github/workflows/test.yml)(수동 실행 전용)이 ubuntu·windows·macos-15 에서 `pytest`+`ruff` 를 돌린다.
 
 ### 1-1-5. 업데이트 피드(version.json)의 플랫폼별 설치 파일
 
