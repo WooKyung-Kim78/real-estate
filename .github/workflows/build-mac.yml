@@ -11,6 +11,11 @@ on:
         required: false
         default: ""
   push:
+    branches:
+      - usingpython
+    paths:
+      - "packaging/**"
+      - ".github/workflows/build-mac.yml"
     tags:
       - "v*"
 

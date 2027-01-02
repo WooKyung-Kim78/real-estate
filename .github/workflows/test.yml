@@ -3,7 +3,11 @@ name: test
 # 수동 실행 전용. Ubuntu 에서는 글꼴·FFmpeg 를 패키지(pip 의 imageio-ffmpeg 등)가 주므로 apt 로 더 설치하지 않는다.
 on:
   workflow_dispatch:
-
+  push:
+    branches:
+      - usingpython
+    paths:
+      - ".github/workflows/test.yml"
 permissions:
   contents: read
 
