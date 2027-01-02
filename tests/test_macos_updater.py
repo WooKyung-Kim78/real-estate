@@ -530,9 +530,12 @@ def test_helper_script_keeps_old_app_when_copy_fails(tmp_path: Path) -> None:
 @needs_bash
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows 의 bash 는 윈도우 프로세스 번호를 kill -0 으로 확인하지 못한다")
 def test_helper_script_waits_for_the_app_to_exit(tmp_path: Path) -> None:
+    import threading
     import time
 
     sleeper = subprocess.Popen(["sleep", "2"])
+    # 끝난 자식 프로세스를 바로 회수해야 kill -0 이 실패한다 (회수 전에는 좀비로 남아 계속 '살아 있는' 것처럼 보인다)
+    threading.Thread(target=sleeper.wait, daemon=True).start()
     try:
         t0 = time.monotonic()
         r, target, _log = run_helper(tmp_path, pid=str(sleeper.pid))

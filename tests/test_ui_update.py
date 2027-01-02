@@ -192,6 +192,7 @@ async def test_quit_button_is_only_for_mac_where_there_is_no_console_window(
     monkeypatch.setattr(launcher, "SHUTDOWN_DELAY", 0.01)
     launcher.set_shutdown_hook(stopped.set)
     try:
+        monkeypatch.setattr(update_ui.sys, "platform", "linux")
         await user.open("/settings")
         await user.should_not_see(marker="app-quit")  # Windows·Linux 는 콘솔 창을 닫아 끝낸다
         monkeypatch.setattr(update_ui.sys, "platform", "darwin")

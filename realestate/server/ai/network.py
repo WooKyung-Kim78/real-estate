@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 import httpx
 
@@ -176,6 +177,17 @@ def parse_pac_result(result: str) -> list[ProxyChoice]:
 
 def _is_loopback(u: Any) -> bool:
     return u.hostname in ("127.0.0.1", "localhost", "::1")
+
+
+def _pac_file_path(source: str) -> Path:
+    """PAC 주소가 file:// URI 이면 운영체제에 맞는 경로로 바꾼다 (POSIX 의 맨 앞 '/' 를 지우지 않는다). 그 밖에는 경로 그대로."""
+    if not re.match(r"^file:", source, re.IGNORECASE):
+        return Path(source)
+    parts = urlsplit(source)
+    path = parts.path
+    if parts.netloc and parts.netloc.lower() != "localhost":
+        path = f"//{parts.netloc}{path}"
+    return Path(url2pathname(path))
 
 
 def _safe_proxy(url: str) -> str:
@@ -365,7 +377,7 @@ class AiNetwork:
                 if not res.is_success:
                     raise RuntimeError(f"http {res.status_code}")
                 return res.text
-            return Path(re.sub(r"^file:///?", "", source, flags=re.IGNORECASE)).read_text(encoding="utf-8", errors="replace")
+            return _pac_file_path(source).read_text(encoding="utf-8", errors="replace")
         except ProxyConfigError:
             raise
         except Exception as e:
